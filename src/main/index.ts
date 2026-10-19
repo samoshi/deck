@@ -112,6 +112,9 @@ import { clearFrames, getFrames, onCanvasChanged, removeFrame, toggleTask, updat
 import { invalidateSessionPullRequests, sessionPullRequests } from "./sessionPrs.js";
 import { registerCustomButtons } from "./customButtons.js";
 import { getSettings, updateSettings } from "./settings.js";
+import { titleFor } from "./titles.js";
+import { forgetHistory, listHistory, markReopened, noteSessions, setFocus, takeLastClosed } from "./history.js";
+import { isMac } from "../shared/platform.js";
 
 /** Which action brought a window up. Mapped to a window role by windowMode. */
 type EntryPoint = "hotkey" | "manual";
@@ -206,11 +209,11 @@ function createWindow(role: WindowRole, from?: BrowserWindow, set: string = role
     minHeight: 480,
     show: false,
     backgroundColor: "#0c0c0e",
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
-    trafficLightPosition: { x: 14, y: 14 },
-    // Windows and Linux draw their caption buttons over the titlebar's right
-    // end instead; the renderer pads that end clear of them.
-    ...(process.platform === "darwin" ? {} : { titleBarOverlay: { color: "#00000000", symbolColor: "#a1a1aa", height: 43 } }),
+    // The titlebar is deck's own; macOS insets its traffic lights into it,
+    // Windows and Linux overlay their window controls on its right end.
+    ...(isMac
+      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 14 } }
+      : { titleBarStyle: "hidden" as const, titleBarOverlay: { color: "#00000000", symbolColor: "#a1a1aa", height: 44 } }),
     webPreferences: {
       preload: path.join(import.meta.dirname, "../preload/index.mjs"),
       // ESM preload scripts require an unsandboxed renderer.
@@ -283,8 +286,9 @@ function hideWindow(w: BrowserWindow): void {
   }
   quakeWins.delete(w);
   w.hide();
-  // Only leave the app when no other deck window stays visible.
-  if (BrowserWindow.getAllWindows().every((other) => !other.isVisible()))
+  // Only leave the app when no other deck window stays visible. Elsewhere
+  // hiding the window already hands focus back.
+  if (isMac && BrowserWindow.getAllWindows().every((other) => !other.isVisible()))
     app.hide();
 }
 
@@ -344,7 +348,9 @@ function applyDockVisibility(): void {
   else if (!app.dock.isVisible()) app.dock.show();
 }
 
-function createTray(): void {
+function trayImage(): Electron.NativeImage {
+  // The black template glyph would vanish on a dark Windows taskbar.
+  if (!isMac) return nativeImage.createFromPath(appIcon).resize({ width: 16, height: 16 });
   // Template images are tinted by macOS to match the menu bar theme. The @2x
   // file is attached explicitly so Retina bars get the sharp version.
   const icon = nativeImage.createFromPath(trayIcon);
@@ -353,7 +359,11 @@ function createTray(): void {
     dataURL: nativeImage.createFromPath(trayIcon2x).toDataURL(),
   });
   icon.setTemplateImage(true);
-  tray = new Tray(icon);
+  return icon;
+}
+
+function createTray(): void {
+  tray = new Tray(trayImage());
   tray.setToolTip("Deck");
   tray.on("click", () => toggleWindow("manual"));
 }
@@ -387,7 +397,13 @@ app.whenReady().then(async () => {
   ipcMain.handle("search:repos", (_e, q: string) => searchRepos(q));
   ipcMain.handle("search:github", (_e, q: string) => searchGithub(q));
   ipcMain.handle("repos:list", () => listRepos());
-  onSessionsChanged(() => broadcast("sessions:changed", listSessions()));
+  onSessionsChanged(() => { const sessions = listSessions(); noteSessions(sessions); broadcast("sessions:changed", sessions); });
+  ipcMain.handle("history:list", () => listHistory());
+  ipcMain.handle("titles:get", (_e, key: string, text: string) => titleFor(key, text));
+  ipcMain.on("history:focus", (_e, termId: string | null) => setFocus(termId));
+  ipcMain.handle("history:forget", (_e, termId?: string) => forgetHistory(termId));
+  ipcMain.handle("history:takeLastClosed", () => takeLastClosed(getSettings().activeWorkspace));
+  ipcMain.on("history:reopened", (_e, termId: string) => markReopened(termId));
   ipcMain.handle("sessions:list", () => listSessions());
   ipcMain.handle("sharing:summary", () => sharingSummary());
   ipcMain.handle("sharing:current", async (_e, cwd?: string) =>

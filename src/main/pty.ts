@@ -1,3 +1,4 @@
+import { terminalEnv } from "./ptyEnv.js";
 import { agentCommand, sessionAgent, sessionKey, type AgentLaunch } from "../shared/agents.js";
 import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
 import { spawn } from "node:child_process";
@@ -10,9 +11,12 @@ import { expandHome, forwardToWsl, homeDir, viaWsl, terminalProcess } from "./pl
 import { SERVER_PORT } from "./port.js";
 import type { ClientMessage, HostMessage, SpawnRequest, TermMeta as HostTermMeta } from "./ptyHost.js";
 import { clearTermLinks, linkTermToIssue, linkTermToWorkspace, moveTermSessions, placeTerm, registerAgentTerm, endTermSessions, rememberTabs, rememberedTabs, termPlacement, termWorkspace, updateForegroundSession } from "./sessions.js";
-import { getSettings } from "./settings.js";
-import { workspaceOf, type RememberedTab } from "../shared/settings.js";
+import { getSettings, updateSettings } from "./settings.js";
+import { closeMissing, noteTabs, recordClose, recordOpen } from "./history.js";
+import { pruneGroups, workspaceOf, type RememberedTab } from "../shared/settings.js";
 import { LegacyAgentDetector } from "./legacyAgentDetection.js";
+import { shellArgs, userShell } from "./userShell.js";
+import { isWindows } from "../shared/platform.js";
 
 /** The tab set each renderer shows. Every window keeps its own terminals, so
  *  each one gets its own set; the summon panel is the exception, sharing the
@@ -87,31 +91,24 @@ function spawnRequest(opts: TermCreateOptions): SpawnRequest {
   const agent = opts.agent ?? (opts.sessionId ? sessionAgent(opts.sessionId) : opts.prompt ? getSettings().defaultAgent : undefined);
   const sessionId = opts.sessionId && agent ? sessionKey(agent, opts.sessionId) : opts.sessionId;
   const command = agent ? agentCommand({ agent, sessionId, prompt: opts.prompt }) : opts.command;
-  // Deck itself may have been launched from inside a Claude Code session
-  // (dev mode); its CLAUDE* markers would make claude in this terminal
-  // think it's a child session and disable transcript saving.
-  const cleanEnv = Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] => !entry[0].startsWith("CLAUDE") && !["CODEX_THREAD_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "DECK_TERM_ID"].includes(entry[0]) && entry[1] !== undefined,
-    ),
-  );
   const cwd = startCwd(opts.cwd);
   return {
-    // A command still runs inside a login shell so PATH and profile apply,
-    // and the tab drops back to the prompt when it exits.
-    ...terminalProcess(command, cwd),
+    // The tab drops back to the prompt when the command exits. In WSL the
+    // shell is bash behind wsl.exe (see platform.ts).
+    ...(viaWsl ? terminalProcess(command, cwd) : { shell: userShell, args: shellArgs(command) }),
     cwd,
     // conpty cannot start in a \\wsl.localhost folder; wsl.exe --cd gets
     // the real one, so the Windows-side start folder only has to exist.
     ptyCwd: viaWsl && cwd.startsWith("\\\\") ? os.homedir() : undefined,
     env: forwardToWsl({
-      ...cleanEnv,
+      ...terminalEnv(process.env),
       // Start from the system baseline like Terminal.app, so the login
       // shell's own profile builds PATH. Inheriting an already-built PATH
       // makes "add if missing" guards in rc files skip their prepends,
       // resolving different binaries than the user's real terminal.
-      // wsl.exe builds its own PATH from the Linux profile.
-      ...(viaWsl ? {} : { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }),
+      // Windows has no login shell; its PATH comes whole from the registry,
+      // and wsl.exe builds its own from the Linux profile.
+      ...(isWindows ? {} : { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }),
       TERM_PROGRAM: "deck",
       COLORTERM: "truecolor",
       // Agent hooks read the port from here, so they report to the deck
@@ -142,8 +139,9 @@ class PtyHostClient {
   private readonly sequences = new Map<string, number>();
 
   // Windows has no unix sockets; a named pipe per userData dir keeps the dev
-  // and installed channels apart the same way.
-  private readonly socketPath = process.platform === "win32"
+  // and installed channels apart the same way. Pipe names are machine-wide,
+  // and renaming this one would orphan the terminals of a running pty host.
+  private readonly socketPath = isWindows
     ? `\\\\.\\pipe\\deck-pty-${createHash("sha1").update(app.getPath("userData")).digest("hex").slice(0, 12)}`
     : path.join(app.getPath("userData"), "pty.sock");
   private readonly logPath = path.join(app.getPath("userData"), "pty-host.log");
@@ -204,7 +202,7 @@ class PtyHostClient {
   private spawnHost(reason: string | undefined): void {
     // ECONNREFUSED means the file outlived its host; a new host can't bind
     // over it.
-    if (reason === "ECONNREFUSED" && process.platform !== "win32") fs.rmSync(this.socketPath, { force: true });
+    if (reason === "ECONNREFUSED" && !isWindows) fs.rmSync(this.socketPath, { force: true });
     const log = fs.openSync(this.logPath, "a");
     // The Electron binary as plain Node keeps the electron-rebuilt node-pty
     // ABI-compatible; detached so our exit (or SIGKILL) never reaches it.
@@ -255,7 +253,7 @@ class PtyHostClient {
     }
     if (msg.type === "foreground") {
       updateForegroundSession(msg.meta);
-      for (const window of BrowserWindow.getAllWindows()) window.webContents.send("term:busy", msg.meta.id, msg.meta.busy ?? false);
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.send("term:busy", msg.meta.id, msg.meta.busy ?? false, msg.meta.foregroundCommand);
       return;
     }
     if (msg.type === "cwd") {
@@ -266,6 +264,8 @@ class PtyHostClient {
       endTermSessions(msg.id);
       this.owners.delete(msg.id);
       for (const cb of exitListeners) cb(msg.id);
+      recordClose(msg.id);
+      schedulePrune();
       // Every window lists the tab, not only the ones that displayed it.
       for (const window of BrowserWindow.getAllWindows()) window.webContents.send("term:exit", msg.id, msg.code);
       return;
@@ -281,6 +281,42 @@ class PtyHostClient {
 }
 
 let client: PtyHostClient | undefined;
+
+// Main is the one place that sees every window's terminals, so it is the one
+// that can tell a group is down to a single tab. Debounced because a split
+// writes the group, places its source and opens the second tab in quick
+// succession, and the group must not be judged half way through that.
+let pruneTimer: ReturnType<typeof setTimeout> | undefined;
+function schedulePrune(): void {
+  clearTimeout(pruneTimer);
+  pruneTimer = setTimeout(() => void prune().catch(() => undefined), 500);
+}
+
+async function prune(): Promise<void> {
+  if (!client) return;
+  const settings = getSettings();
+  if (!settings.groups.length) return;
+  const { terms } = await client.request<"list">({ type: "list" });
+  const live = terms.filter((meta) => workspaceOf(termWorkspace(meta.id) ?? meta.workspace, settings.workspaces) === settings.activeWorkspace);
+  const liveIds = new Set(terms.map((meta) => meta.id));
+  const remembered = rememberedTabs()[settings.activeWorkspace] ?? [];
+  const paused = remembered.filter((tab) => !liveIds.has(tab.id));
+  const { groups, moves } = pruneGroups(settings.groups, [
+    ...live.map((meta) => ({ id: meta.id, group: termPlacement(meta.id).group })),
+    ...paused.map((tab) => ({ id: tab.id, group: tab.group })),
+  ]);
+  if (groups.length === settings.groups.length && !moves.length) return;
+  for (const { id, group } of moves) if (liveIds.has(id)) placeTerm(id, { group });
+  const pausedMoves = new Map(moves.map(({ id, group }) => [id, group ?? undefined]));
+  if (paused.some((tab) => pausedMoves.has(tab.id))) {
+    rememberTabs(settings.activeWorkspace, remembered.map((tab) => pausedMoves.has(tab.id) ? { ...tab, group: pausedMoves.get(tab.id) } : tab));
+  }
+  const next = updateSettings({ groups });
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send("settings:changed", next);
+    for (const { id, group } of moves) window.webContents.send("term:placed", id, { group });
+  }
+}
 let stopLegacyDetection: (() => void) | undefined;
 const exitListeners = new Set<(id: string) => void>();
 
@@ -320,9 +356,11 @@ export async function startPtyHost(): Promise<void> {
   // session rows; only the ones that didn't get unlinked.
   for (const t of terms) if (t.issueKey) linkTermToIssue(t.id, t.issueKey);
   clearTermLinks(terms.map((t) => t.id));
+  closeMissing(terms.map((t) => t.id));
   for (const t of terms) if (t.workspace && !termWorkspace(t.id)) linkTermToWorkspace(t.id, t.workspace);
   for (const term of terms) if (term.foregroundProcess) updateForegroundSession(term);
-  stopLegacyDetection = startLegacyDetection(client);
+  // Hosts that predate foreground reporting are a macOS-era thing; ps is too.
+  if (!isWindows) stopLegacyDetection = startLegacyDetection(client);
 
   ipcMain.handle("term:create", (event, opts: TermCreateOptions = {}) => createTerm({ ...opts, windowSet: windowSetOf(event.sender) }));
   ipcMain.handle("term:list", async (event): Promise<TermMeta[]> => {
@@ -337,22 +375,30 @@ export async function startPtyHost(): Promise<void> {
   ipcMain.on("term:kill", (_e, id: string) => {
     endTermSessions(id);
     client!.send({ type: "kill", id });
+    recordClose(id);
+    schedulePrune();
   });
   // The terminal keeps running; it just lists under the other workspace from
   // now on, its sessions with it.
   ipcMain.on("term:workspace", (_e, id: string, workspace: string) => {
     client!.send({ type: "workspace", id, workspace });
     moveTermSessions(id, workspace);
+    schedulePrune();
   });
   // Layers and groups are the renderer's to arrange; main only remembers where
   // each terminal was put, since the tab list is rebuilt from scratch on reload.
   ipcMain.on("term:place", (_e, id: string, placement: { layer?: string; group?: string | null }) => {
     placeTerm(id, placement);
+    schedulePrune();
   });
   // Terminals die with a full quit, so the window also writes down what its
   // tabs were; that is what the next start brings back, paused.
   ipcMain.handle("term:remembered", () => rememberedTabs()[getSettings().activeWorkspace] ?? []);
-  ipcMain.on("term:remember", (_e, tabs: RememberedTab[]) => rememberTabs(getSettings().activeWorkspace, tabs));
+  ipcMain.on("term:remember", (_e, tabs: RememberedTab[]) => {
+    rememberTabs(getSettings().activeWorkspace, tabs);
+    noteTabs(getSettings().activeWorkspace, tabs);
+    schedulePrune();
+  });
 }
 
 /** Opens a terminal (optionally running an agent) and tells every window about it. */
@@ -371,6 +417,7 @@ export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta
   meta.layer = opts.layer ?? activeLayer;
   meta.group = group;
   registerAgentTerm(meta);
+  recordOpen({ ...meta, cwd: spawn.cwd });
   for (const window of BrowserWindow.getAllWindows()) if (visibleTo(window.webContents, meta)) window.webContents.send("term:created", meta);
   return meta;
 }

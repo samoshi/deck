@@ -21,5 +21,5 @@ export function shortPath(cwd?: string): string {
   // show them the way the shell in the tab would.
   const wsl = /^\\\\wsl(?:\.localhost|\$)\\[^\\]+(.*)$/i.exec(cwd);
   const posix = wsl ? wsl[1].replace(/\\/g, "/") || "/" : cwd;
-  return posix.replace(/^\/(?:Users|home)\/[^/]+/, "~");
+  return posix.replace(/^\/(?:Users|home)\/[^/]+/, "~").replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~");
 }

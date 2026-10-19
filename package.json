@@ -1,6 +1,6 @@
 {
   "name": "deck",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "AI-native terminal and agent workbench. Summon with Option+Space.",
   "license": "MIT",
   "private": true,
@@ -127,7 +127,8 @@
     },
     "nsis": {
       "oneClick": true,
-      "perMachine": false
+      "perMachine": false,
+      "artifactName": "${productName}-${version}-win-${arch}-setup.${ext}"
     },
     "publish": {
       "provider": "github",

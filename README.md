@@ -78,7 +78,7 @@ One per client or company. Each workspace has its own tracker connection, GitHub
 
 Inside one workspace, a **layer** is an exclusive set of tabs: `Current work`, `Personal`, `AI tools`. Switching a layer shows its tabs and hides the rest, so the sidebar stays the length of what you are doing rather than the length of the day. Layers live in the strip under the sidebar search; click to switch, <kbd>⌘⌥⇧↑</kbd> / <kbd>⌘⌥⇧↓</kbd> to step, ⌘K (`Layer: …`) to jump. Double-click a pill to rename it, right-click for a colour, drag a tab onto one to move it there.
 
-Within a layer, a **group** is a named run of tabs that folds into a single header carrying its count. Drag one tab onto the middle of another to group the pair, the way browser tabs stack; drop along a row's top or bottom edge instead and it just reorders. Splitting makes a group too: see below. Groups take a colour as they are made, drawn as a rail down their tabs and a tint behind the header. Click the header to collapse. Collapsing hides the rows, never the terminals; they keep running, <kbd>⌘1</kbd>–<kbd>⌘9</kbd> still reaches them, and a collapsed group shows a badge when an agent inside it wants something.
+Within a layer, a **group** is a named run of tabs that folds into a single header carrying its count. Drop one tab on the left part of another to group the pair (or hold <kbd>⌥</kbd> anywhere on the row); drop on the right part and it reorders, above or below the row by which half it lands on. Splitting makes a group too: see below. Groups take a colour as they are made, drawn as a rail down their tabs and a tint behind the header. Click the header to collapse. Collapsing hides the rows, never the terminals; they keep running, <kbd>⌘1</kbd>–<kbd>⌘9</kbd> still reaches them, and a collapsed group shows a badge when an agent inside it wants something.
 
 Layers and groups belong to their workspace, so each client gets its own set, and a tab moved to another workspace arrives in that workspace's first layer.
 
@@ -102,6 +102,8 @@ The builds are not notarized with Apple yet, so macOS will refuse to open the ap
 xattr -cr /Applications/Deck.app
 ```
 
+**Windows.** Download `Deck-<version>-win-x64-setup.exe` from the same page and run it. The installer is not code-signed yet, so SmartScreen asks first: **More info → Run anyway**. Terminals run PowerShell (7 when installed, else Windows PowerShell). Shortcuts follow Windows Terminal: <kbd>Ctrl+Shift</kbd> where the Mac uses <kbd>⌘</kbd>, so <kbd>Ctrl+T</kbd>, <kbd>Ctrl+W</kbd> and <kbd>Ctrl+D</kbd> still reach the shell; <kbd>Ctrl+C</kbd> copies a selection and <kbd>Ctrl+V</kbd> pastes. Live status hooks and the canvas and review skills run `bash` and `curl`, which [Git for Windows](https://gitforwindows.org) provides. Not on Windows yet: telling a running program from the prompt (the context bar always assumes a prompt) and hiding from the taskbar.
+
 **First run.** Deck opens on a short setup for the thing it is built around: the summon hotkey. Pick the keystroke, choose whether it drops down as a quake panel over the top of the screen, and press it once to see it work. Skipping is fine, and **Settings → General → run setup again** brings it back.
 
 ## Run from source
@@ -113,7 +115,7 @@ npm install
 npm run dev
 ```
 
-**Requirements.** Node 22 or newer.
+**Requirements.** Node 22 or newer. On Windows, also the Visual Studio C++ build tools, for the native modules; `npm run dist:win` builds the installer.
 
 Install and authenticate [`claude`](https://docs.anthropic.com/en/docs/claude-code) and/or [`codex`](https://github.com/openai/codex) separately. Pick the default agent in **Settings → General**; new-session menus and PR review screens let you choose either.
 
@@ -143,6 +145,8 @@ Install and authenticate [`claude`](https://docs.anthropic.com/en/docs/claude-co
 | <kbd>⌃⌘↑</kbd> <kbd>⌃⌘↓</kbd> <kbd>⌃⌘←</kbd> <kbd>⌃⌘→</kbd> | Focus the pane that way |
 | <kbd>⌘Z</kbd> | Zoom the focused pane |
 | <kbd>⌘F</kbd> | Find in terminal |
+| <kbd>⌥←</kbd> / <kbd>⌥→</kbd> | Move by word at the prompt |
+| <kbd>⌘←</kbd> / <kbd>⌘→</kbd> | Start / end of line |
 | <kbd>⌘⌫</kbd> | Clear the whole line |
 | <kbd>⌘C</kbd> | Cancel, as ⌃C does. Selecting text copies it, so ⌘C never has to |
 | <kbd>⌘J</kbd> | Toggle multiline input |

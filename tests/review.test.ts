@@ -23,6 +23,7 @@ vi.mock("node:child_process", async () => {
   const { PassThrough } = await import("node:stream");
   return {
     execFile: Object.assign(() => {}, { [promisify.custom]: async () => ({ stdout: "/mock/claude" }) }),
+    execFileSync: () => "",
     spawn: (bin: string, args: string[], opts: { cwd?: string }) => {
       state.launches.push({ bin, args, cwd: opts.cwd });
       const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() });

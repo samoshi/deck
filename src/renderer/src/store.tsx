@@ -26,6 +26,8 @@ export interface TermTab extends AgentLaunch {
   cwd?: string;
   /** A program other than the shell is running, so the tab is not at a prompt. */
   busy?: boolean;
+  /** Command line of that program, as typed. */
+  command?: string;
   customTitle?: string;
   /** Color the running program set over OSC 6; agents tint per state. */
   tabColor?: string;
@@ -82,8 +84,8 @@ interface TabStore {
   setTitle: (termId: string, title: string) => void;
   setTabColor: (termId: string, color: string | null) => void;
   renameTab: (termId: string, title: string) => void;
-  /** Reorders a tab to sit where `beforeId` sits; the end of the list without one. */
-  moveTab: (termId: string, beforeId?: string) => void;
+  /** Reorders a tab to sit just before (or after) `targetId`; the end of the list without one. */
+  moveTab: (termId: string, targetId?: string, side?: "before" | "after") => void;
   /** Hands the terminal to another workspace; it leaves this one's tabs without closing. */
   moveTabToWorkspace: (termId: string, workspace: string) => void;
   /** Moves a tab to another layer, leaving whatever group it was in. */
@@ -96,6 +98,11 @@ interface TabStore {
   createGroup: (termIds: string[], opts?: { parent?: string; name?: string }) => Promise<string>;
   /** Starts the terminal behind a paused tab, in its place in the list. */
   resumeTab: (termId: string) => Promise<void>;
+  /** Lists a terminal opened elsewhere (a split) now, rather than when its created event lands. */
+  addCreated: (meta: TermMeta) => void;
+  /** Steps through the tabs focused before and after this one, across layers. */
+  goBack: () => void;
+  goForward: () => void;
   /** Paused tabs still waiting in a layer, by layer id. */
   pausedByLayer: Record<string, number>;
 }
@@ -114,6 +121,7 @@ export function TabProvider({ children }: { children: ReactNode }) {
     title: meta.agent ?? meta.command?.split(" ")[0] ?? "shell",
     cwd: meta.cwd,
     busy: meta.busy,
+    command: meta.foregroundCommand,
     customTitle: localStorage.getItem(`deck.tab.name.${meta.id}`) ?? undefined,
     layerId: meta.layer,
     groupId: meta.group,
@@ -197,9 +205,10 @@ export function TabProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  useEffect(() => window.deck.term.onCreated((meta) => {
+  const addCreated = useCallback((meta: TermMeta) => {
     setTabs((tabs) => tabs.some((tab) => tab.termId === meta.id) ? tabs : [...tabs, toTab(meta)]);
-  }), []);
+  }, []);
+  useEffect(() => window.deck.term.onCreated(addCreated), [addCreated]);
 
   // Starts the terminal a paused tab stands for, in its own place in the list.
   // The created event may land first, so the real tab is deduped either way.
@@ -257,9 +266,17 @@ export function TabProvider({ children }: { children: ReactNode }) {
 
   const dismissWorktreeClose = useCallback(() => setWorktreeClose(undefined), []);
 
+  // Closed tabs of this run come back from memory, into their layer and
+  // group; after a restart the history has them.
   const reopenTab = useCallback(async () => {
     const tab = closed.current.pop();
-    if (tab) await newTab({ agent: tab.agent, cwd: tab.cwd, sessionId: tab.sessionId });
+    if (tab) {
+      window.deck.history.reopened(tab.termId);
+      await newTab({ agent: tab.agent, cwd: tab.cwd, sessionId: tab.sessionId, layer: tab.layerId, group: tab.groupId });
+      return;
+    }
+    const entry = await window.deck.history.takeLastClosed();
+    if (entry) await newTab({ agent: (entry.agent ?? undefined) as TermTab["agent"], cwd: entry.cwd ?? undefined, sessionId: entry.sessionIds.at(-1), layer: entry.layer ?? undefined, group: entry.group ?? undefined });
   }, [newTab]);
 
   // Undoing a group or layer close, which closed several tabs at once. Main
@@ -288,13 +305,13 @@ export function TabProvider({ children }: { children: ReactNode }) {
 
   // The sidebar only ever shows one layer, so a drop names the tab to land in
   // front of rather than a position in the full list.
-  const moveTab = useCallback((termId: string, beforeId?: string) => {
+  const moveTab = useCallback((termId: string, targetId?: string, side: "before" | "after" = "before") => {
     setTabs((tabs) => {
       const tab = tabs.find((t) => t.termId === termId);
       if (!tab) return tabs;
       const next = tabs.filter((t) => t !== tab);
-      const at = beforeId ? next.findIndex((t) => t.termId === beforeId) : -1;
-      next.splice(at < 0 ? next.length : at, 0, tab);
+      const at = targetId ? next.findIndex((t) => t.termId === targetId) : -1;
+      next.splice(at < 0 ? next.length : side === "after" ? at + 1 : at, 0, tab);
       localStorage.setItem("deck.tab.order", JSON.stringify(next.map((t) => t.termId)));
       return next;
     });
@@ -322,6 +339,7 @@ export function TabProvider({ children }: { children: ReactNode }) {
       layer: activeLayerId ?? "",
       parent: opts.parent,
       name: opts.name?.trim() || `Group ${siblings.length + 1}`,
+      autoName: !opts.name?.trim(),
       color: layerColors[siblings.length % layerColors.length],
     };
     await window.deck.updateSettings({ groups: [...(groups ?? []), group] });
@@ -348,8 +366,12 @@ export function TabProvider({ children }: { children: ReactNode }) {
   const activeCwdNow = tabs.find((tab) => tab.termId === activeId)?.cwd;
   useEffect(() => { void window.deck.sharing.setCurrentProject(activeCwdNow); }, [activeCwdNow]);
 
-  useEffect(() => window.deck.term.onBusy((termId, busy) => {
-    setTabs((tabs) => tabs.map((tab) => tab.termId === termId ? { ...tab, busy } : tab));
+  useEffect(() => window.deck.term.onPlaced((termId, { group }) => {
+    setTabs((tabs) => tabs.map((tab) => tab.termId === termId ? { ...tab, groupId: group ?? undefined } : tab));
+  }), []);
+
+  useEffect(() => window.deck.term.onBusy((termId, busy, command) => {
+    setTabs((tabs) => tabs.map((tab) => tab.termId === termId ? { ...tab, busy, command: busy ? command : undefined } : tab));
   }), []);
 
   useEffect(() => window.deck.term.onExit((id) => closeTab(id, false)), [closeTab]);
@@ -368,11 +390,47 @@ export function TabProvider({ children }: { children: ReactNode }) {
   // paused tab starts its terminal rather than showing an empty pane.
   const focusTab = useCallback((termId: string) => {
     const tab = tabsRef.current.find((tab) => tab.termId === termId);
-    const layer = layers?.length ? layerOf(tab?.layerId, layers) : undefined;
+    // A tab not listed yet (a split's second terminal, before its created
+    // event lands) has no layer to go to; layerOf would answer the first.
+    const layer = tab && layers?.length ? layerOf(tab.layerId, layers) : undefined;
     if (layer && layer !== activeLayer) void window.deck.updateSettings({ activeLayer: layer });
     if (tab?.paused) { void resumeTab(termId); return; }
     setActiveId(termId);
   }, [layers, activeLayer, resumeTab]);
+
+  // Browser-style back and forward over the tabs that have been in front. A
+  // step taken by back or forward is not itself a visit.
+  const visits = useRef<{ stack: string[]; index: number; stepping?: string }>({ stack: [], index: -1 });
+  useEffect(() => {
+    const trail = visits.current;
+    if (!activeId) return;
+    if (trail.stepping === activeId) { trail.stepping = undefined; return; }
+    if (trail.stack[trail.index] === activeId) return;
+    trail.stack = [...trail.stack.slice(0, trail.index + 1), activeId].slice(-100);
+    trail.index = trail.stack.length - 1;
+  }, [activeId]);
+  const step = useCallback((by: -1 | 1) => {
+    const trail = visits.current;
+    for (let index = trail.index + by; index >= 0 && index < trail.stack.length; index += by) {
+      const id = trail.stack[index];
+      if (!tabsRef.current.some((tab) => tab.termId === id)) continue;
+      trail.index = index;
+      trail.stepping = id;
+      focusTab(id);
+      return;
+    }
+  }, [focusTab]);
+  const goBack = useCallback(() => step(-1), [step]);
+  const goForward = useCallback(() => step(1), [step]);
+
+  // Active time in the history counts while a tab is in front of a focused window.
+  useEffect(() => {
+    const report = () => window.deck.history.focus(document.hasFocus() && activeId ? activeId : null);
+    report();
+    window.addEventListener("focus", report);
+    window.addEventListener("blur", report);
+    return () => { window.removeEventListener("focus", report); window.removeEventListener("blur", report); };
+  }, [activeId]);
 
   // A layer switch leaves the active tab behind; the layer's own last running
   // tab takes over, and a layer of paused tabs shows none until one is resumed.
@@ -418,10 +476,16 @@ export function TabProvider({ children }: { children: ReactNode }) {
   }, {}), [tabs, layers]);
 
   const store = useMemo<TabStore>(
-    () => ({ tabs: layerTabs, allTabs: tabs, activeId, ready, newTab, closeTab, requestCloseTab, worktreeClose, dismissWorktreeClose, reopenTab, reopenTabs, focusTab, setTitle, setTabColor, renameTab, moveTab, moveTabToWorkspace, moveTabToLayer, setTabGroup, createGroup, resumeTab, pausedByLayer }),
-    [layerTabs, tabs, activeId, ready, newTab, closeTab, requestCloseTab, worktreeClose, dismissWorktreeClose, reopenTab, reopenTabs, focusTab, setTitle, setTabColor, renameTab, moveTab, moveTabToWorkspace, moveTabToLayer, setTabGroup, createGroup, resumeTab, pausedByLayer],
+    () => ({ tabs: layerTabs, allTabs: tabs, activeId, ready, newTab, closeTab, requestCloseTab, worktreeClose, dismissWorktreeClose, reopenTab, reopenTabs, focusTab, setTitle, setTabColor, renameTab, moveTab, moveTabToWorkspace, moveTabToLayer, setTabGroup, createGroup, resumeTab, addCreated, goBack, goForward, pausedByLayer }),
+    [layerTabs, tabs, activeId, ready, newTab, closeTab, requestCloseTab, worktreeClose, dismissWorktreeClose, reopenTab, reopenTabs, focusTab, setTitle, setTabColor, renameTab, moveTab, moveTabToWorkspace, moveTabToLayer, setTabGroup, createGroup, resumeTab, addCreated, goBack, goForward, pausedByLayer],
   );
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
+}
+
+/** The command a shell tab is running, to label it like Warp does: agent tabs
+ *  are named by their session instead, and a tab at its prompt has no command. */
+export function runningCommand(tab: Pick<TermTab, "agent" | "busy" | "command">): string | undefined {
+  return !tab.agent && tab.busy ? tab.command : undefined;
 }
 
 export function useTabs(): TabStore {

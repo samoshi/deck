@@ -4,6 +4,8 @@ import type { FileEntry, LocalFile } from "../main/files.js";
 import type { Agent } from "../shared/agents.js";
 import type { KeybindCommand } from "../shared/keybinds.js";
 import type { TermCreateOptions } from "../main/pty.js";
+import type { HistoryEntry } from "../main/history.js";
+import type { ShortTitle } from "../main/titles.js";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import type { ConvMessage, IndexProgress, SearchHit } from "../main/indexer.js";
 import type { GithubHit, RepoDir, RepoHit } from "../main/providers.js";
@@ -31,6 +33,8 @@ import type { CanvasFrame } from "../main/canvas.js";
 import type { DeckSettings, RememberedTab } from "../shared/settings.js";
 
 const api = {
+  /** Whether terminals run in WSL rather than PowerShell; see main/platform.ts. */
+  viaWsl: process.platform === "win32" && process.env.DECK_WSL !== "0",
   /** A menu item the user picked, as the command id the keybinds use. */
   onMenuCommand: (cb: (command: KeybindCommand) => void): (() => void) => {
     const listener = (_e: unknown, command: KeybindCommand) => cb(command);
@@ -162,6 +166,25 @@ const api = {
     remove: (worktree: string, deleteBranch = false): Promise<RemoveResult> =>
       ipcRenderer.invoke("worktrees:remove", worktree, deleteBranch),
   },
+  titles: {
+    /** The short and longer names for `text`; undefined until a model has named it. */
+    get: (key: string, text: string): Promise<ShortTitle | undefined> => ipcRenderer.invoke("titles:get", key, text),
+    onChanged: (cb: (key: string, title: ShortTitle) => void): (() => void) => {
+      const listener = (_e: unknown, key: string, title: ShortTitle) => cb(key, title);
+      ipcRenderer.on("titles:changed", listener);
+      return () => ipcRenderer.removeListener("titles:changed", listener);
+    },
+  },
+  history: {
+    /** Every tab deck has opened, newest first, with what its agent spent. */
+    list: (): Promise<HistoryEntry[]> => ipcRenderer.invoke("history:list"),
+    /** The tab in front of a focused window, or null on blur; active time is counted from this. */
+    focus: (termId: string | null): void => ipcRenderer.send("history:focus", termId),
+    forget: (termId?: string): Promise<void> => ipcRenderer.invoke("history:forget", termId),
+    /** The latest closed tab not yet reopened, marked reopened as it is handed over. */
+    takeLastClosed: (): Promise<HistoryEntry | undefined> => ipcRenderer.invoke("history:takeLastClosed"),
+    reopened: (termId: string): void => ipcRenderer.send("history:reopened", termId),
+  },
   sessions: {
     list: (): Promise<AgentSession[]> => ipcRenderer.invoke("sessions:list"),
     remove: (id: string): Promise<void> => ipcRenderer.invoke("sessions:remove", id),
@@ -274,6 +297,12 @@ const api = {
     moveToWorkspace: (id: string, workspace: string): void => ipcRenderer.send("term:workspace", id, workspace),
     /** Moves a terminal between layers and groups. A group of null ungroups it. */
     place: (id: string, placement: { layer?: string; group?: string | null }): void => ipcRenderer.send("term:place", id, placement),
+    /** Main regrouped a tab on its own, when the group it was in dissolved. */
+    onPlaced: (cb: (id: string, placement: { group: string | null }) => void): (() => void) => {
+      const listener = (_e: unknown, id: string, placement: { group: string | null }) => cb(id, placement);
+      ipcRenderer.on("term:placed", listener);
+      return () => ipcRenderer.removeListener("term:placed", listener);
+    },
     /** The tabs this workspace had when deck last ran. */
     remembered: (): Promise<RememberedTab[]> => ipcRenderer.invoke("term:remembered"),
     /** Writes down the workspace's tabs, paused ones included. */
@@ -286,8 +315,9 @@ const api = {
       return () => ipcRenderer.removeListener("term:data", listener);
     },
     /** Whether a program other than the shell holds the terminal. */
-    onBusy: (cb: (id: string, busy: boolean) => void): (() => void) => {
-      const listener = (_e: unknown, id: string, busy: boolean) => cb(id, busy);
+    /** Whether a program holds the terminal, and which command line it is. */
+    onBusy: (cb: (id: string, busy: boolean, command?: string) => void): (() => void) => {
+      const listener = (_e: unknown, id: string, busy: boolean, command?: string) => cb(id, busy, command);
       ipcRenderer.on("term:busy", listener);
       return () => ipcRenderer.removeListener("term:busy", listener);
     },
