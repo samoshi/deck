@@ -9,7 +9,7 @@ import { ReviewsView } from "./board/ReviewsView.js";
 import { SettingsView, type SettingsSection } from "./chrome/SettingsView.js";
 import { SettingsProvider, useSettings } from "./lib/useSettings.js";
 import { isRecordingKeys, isTyping } from "./lib/useKeybinds.js";
-import { isMac, matchKeybind, primaryHeld, resolveKeybinds, type KeybindCommand } from "../../shared/keybinds.js";
+import { matchKeybind, primaryModifier, resolveKeybinds, type KeybindCommand } from "../../shared/keybinds.js";
 import { defaultSettings } from "../../shared/settings.js";
 import { fontSize as safeFontSize } from "../../shared/terminal.js";
 import { useTerminalAppearance } from "./lib/useTerminalAppearance.js";
@@ -23,9 +23,10 @@ import { WorktreeClosePrompt } from "./chrome/WorktreeClosePrompt.js";
 import { SearchView } from "./search/SearchView.js";
 import { TabProvider, useTabs } from "./store.js";
 import { TerminalView } from "./terminal/TerminalView.js";
+import { HistoryView } from "./chrome/HistoryView.js";
 import { TipsProvider } from "./tips/TipsProvider.js";
 
-export type View = "terminal" | "board" | "agent" | "reviews" | "search" | "settings";
+export type View = "terminal" | "board" | "agent" | "reviews" | "search" | "settings" | "history";
 
 export default function App() {
   return (
@@ -58,7 +59,7 @@ function Shell() {
   const pageRef = useRef<HTMLDivElement>(null);
   useEffect(() => { pageRef.current?.getAnimations().forEach((animation) => { animation.cancel(); animation.play(); }); }, [view]);
   const [preview, setPreview] = useState<{ sessionId: string; query: string }>();
-  const { tabs, focusTab, newTab, requestCloseTab, reopenTab, activeId } = useTabs();
+  const { tabs, focusTab, newTab, requestCloseTab, reopenTab, activeId, moveTabToLayer, goBack: tabBack, goForward: tabForward } = useTabs();
   const settings = useSettings();
   const keybinds = resolveKeybinds(settings?.keybinds);
   // First run sets the summon hotkey up before the workbench is usable.
@@ -140,6 +141,9 @@ function Shell() {
     else if (command === "shortcuts") setShortcutsOpen((open) => !open);
     else if (command === "sidebar") toggleSidebar();
     else if (command === "settings") setView("settings");
+    else if (command === "history") setView(view === "history" ? "terminal" : "history");
+    else if (command === "tab.back") { tabBack(); setView("terminal"); }
+    else if (command === "tab.forward") { tabForward(); setView("terminal"); }
     else if (command === "view.terminal") setView("terminal");
     else if (command === "view.board") setView("board");
     else if (command === "view.agent") setView("agent");
@@ -158,6 +162,16 @@ function Shell() {
       const next = layers[(index + (command === "layer.next" ? 1 : -1) + layers.length) % layers.length];
       // One layer: still handled, so the chord never reaches the shell.
       if (next && next.id !== settings?.activeLayer) void window.deck.updateSettings({ activeLayer: next.id });
+      setView("terminal");
+    } else if (command === "tab.toNextLayer" || command === "tab.toPrevLayer") {
+      const layers = settings?.layers ?? [];
+      const index = layers.findIndex((layer) => layer.id === settings?.activeLayer);
+      const next = layers[(index + (command === "tab.toNextLayer" ? 1 : -1) + layers.length) % layers.length];
+      // The view follows the tab, as a browser does with a tab moved to another window.
+      if (activeId && next && next.id !== settings?.activeLayer) {
+        moveTabToLayer(activeId, next.id);
+        void window.deck.updateSettings({ activeLayer: next.id }).then(() => focusTab(activeId));
+      }
       setView("terminal");
     } else if (command === "tab.new" || command === "tab.newAgent") {
       setView("terminal");
@@ -188,7 +202,7 @@ function Shell() {
       if (next !== appearance.fontSize) void window.deck.updateSettings({ terminalAppearance: { ...appearance, fontSize: next } });
     } else return false;
     return true;
-  }, [view, activeId, newTab, requestCloseTab, reopenTab, tabs, focusTab, settings, toggleSidebar, setView, mode, setMode]);
+  }, [view, activeId, newTab, requestCloseTab, reopenTab, tabs, focusTab, moveTabToLayer, tabBack, tabForward, settings, toggleSidebar, setView, mode, setMode]);
 
   useEffect(() => window.deck.onMenuCommand(runCommand), [runCommand]);
 
@@ -209,9 +223,8 @@ function Shell() {
         setShortcutsOpen(true);
         return;
       }
-      const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
-      if (digit && primaryHeld(e) && (isMac ? !e.shiftKey : true) && !e.altKey) {
-        const tab = tabs[Number(digit) - 1];
+      if (primaryModifier(e) && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+        const tab = tabs[Number(e.key) - 1];
         if (tab) { focusTab(tab.termId); setView("terminal"); }
       } else if (!command || !runCommand(command)) {
         return;
@@ -243,6 +256,7 @@ function Shell() {
           <AgentPage visible={view === "agent"} />
           <ReviewsView visible={view === "reviews"} />
           {view === "board" && <BoardView />}
+          {view === "history" && <HistoryView onOpened={() => setView("terminal")} />}
           {view === "settings" && <SettingsView section={settingsSection} onSection={setSettingsSection} />}
           </div>
         </main>

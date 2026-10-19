@@ -1,45 +1,73 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { baseName, shellArg, shellQuote } from "../src/shared/platform.js";
+import { formatAccelerator, formatChord } from "../src/shared/keybinds.js";
+import { reportedCwd } from "../src/main/ptyCwd.js";
+import { unwrapCmdShim } from "../src/main/userShell.js";
 
-vi.hoisted(() => {
-  Object.defineProperty(process, "platform", { value: "win32" });
-  process.env.DECK_WSL = "1";
+describe("shell quoting", () => {
+  it("quotes for POSIX shells", () => {
+    expect(shellQuote("it's", false)).toBe(`'it'"'"'s'`);
+    expect(shellArg("src/app", false)).toBe("src/app");
+    expect(shellArg("My Projects", false)).toBe("'My Projects'");
+  });
+
+  it("quotes for PowerShell by doubling single quotes", () => {
+    expect(shellQuote("it's", true)).toBe("'it''s'");
+    expect(shellArg("C:\\Users\\me\\deck", true)).toBe("C:\\Users\\me\\deck");
+    expect(shellArg("C:\\My Projects\\$app", true)).toBe("'C:\\My Projects\\$app'");
+  });
 });
-vi.mock("node:child_process", () => ({ execFileSync: () => "archlinux\n/home/me\n" }));
 
-const { agentProcess, expandHome, forwardToWsl, homeDir, loginShell, toWindowsPath, toWslPath } = await import("../src/main/platform.js");
+describe("baseName", () => {
+  it("takes the last segment in either separator style", () => {
+    expect(baseName("/Users/me/www/deck")).toBe("deck");
+    expect(baseName("C:\\Users\\me\\deck\\")).toBe("deck");
+  });
+});
 
-describe("platform on Windows", () => {
-  it("maps WSL paths to Windows ones", () => {
-    expect(toWindowsPath("/mnt/e/Main/Programming")).toBe("E:\\Main\\Programming");
-    expect(toWindowsPath("/mnt/c")).toBe("C:\\");
-    expect(toWindowsPath("/home/me/.claude")).toBe("\\\\wsl.localhost\\archlinux\\home\\me\\.claude");
-    expect(toWindowsPath("E:\\already")).toBe("E:\\already");
+describe("formatting off the Mac", () => {
+  it("spells chords and accelerators out", () => {
+    expect(formatChord("Ctrl+Shift+Enter", false)).toBe("Ctrl+Shift+Enter");
+    expect(formatChord("Alt+Digit1", false)).toBe("Alt+1");
+    expect(formatAccelerator("Alt+Space", false)).toBe("Alt+Space");
+    expect(formatAccelerator("CommandOrControl+Shift+Space", false)).toBe("Ctrl+Shift+Space");
+  });
+});
+
+describe("Windows default keybinds", () => {
+  const platform = process.platform;
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform });
+    vi.resetModules();
   });
 
-  it("maps Windows paths back into WSL", () => {
-    expect(toWslPath("E:\\Main\\Programming")).toBe("/mnt/e/Main/Programming");
-    expect(toWslPath("E:\\")).toBe("/mnt/e");
-    expect(toWslPath("\\\\wsl.localhost\\archlinux\\home\\me")).toBe("/home/me");
-    expect(toWslPath("\\\\wsl$\\archlinux\\tmp")).toBe("/tmp");
-    expect(toWslPath("/home/me")).toBe("/home/me");
+  it("are unique and leave plain Ctrl letters and AltGr to the shell", async () => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    vi.resetModules();
+    const { defaultKeybinds } = await import("../src/shared/keybinds.js");
+    const chords = Object.values(defaultKeybinds);
+    expect(new Set(chords).size).toBe(chords.length);
+    expect(chords.some((chord) => chord.startsWith("Meta") || chord.startsWith("Ctrl+Alt"))).toBe(false);
+    // Ctrl+<letter> belongs to the shell (^C, ^D, ^W, ^R …).
+    expect(chords.filter((chord) => /^Ctrl\+[A-Z]$/.test(chord))).toEqual([]);
+  });
+});
+
+describe("reportedCwd", () => {
+  it("reads the folder PowerShell reports with OSC 9;9", () => {
+    expect(reportedCwd(`\x1b]9;9;"C:\\Users\\me"\x07PS C:\\Users\\me> `)).toBe("C:\\Users\\me");
+    expect(reportedCwd(`\x1b]9;9;"C:\\a"\x07\r\n\x1b]9;9;"C:\\b"\x1b\\`)).toBe("C:\\b");
+    expect(reportedCwd("plain output")).toBeUndefined();
+  });
+});
+
+describe("unwrapCmdShim", () => {
+  it("runs the script an npm shim points at with node", () => {
+    const shim = `@ECHO off\r\nSET dp0=%~dp0\r\n"%_prog%"  "%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n`;
+    expect(unwrapCmdShim("C:\\npm\\claude.cmd", shim)).toEqual({ file: "node", args: ["C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js"] });
   });
 
-  it("round-trips a path through both directions", () => {
-    for (const p of ["/mnt/d/a b/c", "/home/me/src/deck", "/"]) expect(toWslPath(toWindowsPath(p))).toBe(p);
-  });
-
-  it("finds home inside WSL and expands ~ there", () => {
-    expect(homeDir()).toBe("\\\\wsl.localhost\\archlinux\\home\\me");
-    expect(expandHome("~/.codex")).toBe("\\\\wsl.localhost\\archlinux\\home\\me\\.codex");
-    expect(expandHome("/mnt/e/x")).toBe("E:\\x");
-  });
-
-  it("runs commands and agents through wsl.exe in the Linux cwd", () => {
-    expect(loginShell("command -v claude", "E:\\repo")).toEqual(["wsl.exe", ["-d", "archlinux", "--cd", "/mnt/e/repo", "-e", "bash", "-lic", "command -v claude"]]);
-    expect(agentProcess("/home/me/.local/bin/claude", ["-p", '{"a":1}'], "E:\\repo")).toEqual(["wsl.exe", ["-d", "archlinux", "--cd", "/mnt/e/repo", "-e", "/home/me/.local/bin/claude", "-p", '{"a":1}']]);
-  });
-
-  it("forwards Deck's variables into WSL without dropping existing ones", () => {
-    expect(forwardToWsl({ WSLENV: "FOO/p" }, ["DECK_PORT"]).WSLENV).toBe("FOO/p:DECK_PORT/u");
+  it("gives up on a shim it does not recognise", () => {
+    expect(unwrapCmdShim("C:\\bin\\tool.cmd", "@echo off\r\ntool.exe %*")).toBeUndefined();
   });
 });
