@@ -3,6 +3,7 @@ import { Icon } from "../board/icons.js";
 import { useTabs } from "../store.js";
 import { useGitSummary } from "../lib/useGitSummary.js";
 import { useSettings } from "../lib/useSettings.js";
+import { serverNotice, useServerStatus } from "../lib/serverStatus.js";
 import { terminalAction } from "../terminal/actions.js";
 import { useTips } from "../tips/TipsProvider.js";
 import type { View } from "../App.js";
@@ -21,6 +22,7 @@ export function Titlebar({ onSearch, onSidebar, onView, sidebarOpen }: { onSearc
   const settings = useSettings();
   const workspaces = settings?.workspaces ?? [];
   const layers = settings?.layers ?? [];
+  const server = serverNotice(useServerStatus());
   return <header className={`drag-region flex h-11 shrink-0 items-center gap-1 border-b border-edge bg-bg ${controlsPadding} font-sans`}>
     <button onClick={() => { report({ action: "sidebar-button" }); onSidebar(); }} aria-label="Toggle sidebar" aria-pressed={sidebarOpen} title={`Toggle sidebar (${formatChord(defaultKeybinds.sidebar)})`} className={`toolbar-button ${sidebarOpen ? "bg-card2 text-soft" : ""}`}><Icon name="sidebar" size={17} /></button>
     {workspaces.length > 1 && <select aria-label="Workspace" title="Workspace" value={settings?.activeWorkspace} onChange={(event) => void window.deck.updateSettings({ activeWorkspace: event.target.value })}
@@ -37,6 +39,7 @@ export function Titlebar({ onSearch, onSidebar, onView, sidebarOpen }: { onSearc
       </button>
     </div>
     {git && <button title="Working-tree changes" onClick={() => { onView("terminal"); terminalAction("changes"); }} className="flex items-center gap-1.5 px-2 text-[11px]"><span className="text-mut">±</span><span className="text-green">+{git.added}</span><span className="text-red">−{git.removed}</span></button>}
+    {server && <button role="alert" onClick={() => void window.deck.server.retry()} title={server.detail} aria-label={server.detail} className="flex h-6 items-center gap-1.5 rounded-md bg-red/10 px-2 text-[11px] text-red hover:bg-red/20"><Icon name="dot" size={10} />{server.label}</button>}
     <button onClick={() => setMode("zen")} title={`Zen view (${formatChord(defaultKeybinds.zen)})`} aria-label="Zen view" className="toolbar-button"><Icon name="zen" size={16} /></button>
     <button onClick={() => setMode("presentation")} title={`Presentation view (${formatChord(defaultKeybinds.presentation)})`} aria-label="Presentation view" className="toolbar-button"><Icon name="presentation" size={16} /></button>
     <button onClick={() => { report({ action: "settings-button" }); onView("settings"); }} title="Settings" aria-label="Settings" className="toolbar-button"><Icon name="cog" size={17} /></button>

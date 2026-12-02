@@ -9,7 +9,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { expandHome, forwardToWsl, homeDir, viaWsl, terminalProcess } from "./platform.js";
-import { SERVER_PORT } from "./port.js";
+import { serverPort } from "./port.js";
 import type { ClientMessage, HostMessage, SpawnRequest, TermMeta as HostTermMeta } from "./ptyHost.js";
 import { clearTermLinks, linkTermToIssue, linkTermToWorkspace, moveTermSessions, placeTerm, registerAgentTerm, endTermSessions, unpingTerm, rememberTabs, rememberedTabs, termPlacement, termWorkspace, updateForegroundSession } from "./sessions.js";
 import { getSettings, updateSettings } from "./settings.js";
@@ -119,7 +119,7 @@ function spawnRequest(opts: TermCreateOptions): SpawnRequest {
       COLORTERM: "truecolor",
       // Agent hooks read the port from here, so they report to the deck
       // instance that spawned the terminal and not to another channel's.
-      DECK_PORT: String(SERVER_PORT),
+      DECK_PORT: String(serverPort()),
     }, ["DECK_PORT", "DECK_TERM_ID", "TERM_PROGRAM", "COLORTERM"]),
     command,
     agent,
@@ -441,8 +441,6 @@ export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta
   return meta;
 }
 
-/** Types into a terminal as one bracketed paste, then submits; agents fold a
- *  trailing newline into pasted text, so Enter has to be its own keystroke. */
 // Held until clicked or closed: macOS drops the click of a notification
 // that has been garbage collected.
 const pingNotices = new Set<Notification>();
@@ -492,6 +490,8 @@ export async function fileTermInGroup(termId: string, name: string): Promise<{ t
   return { term_id: termId, group: group && name.trim() };
 }
 
+/** Types into a terminal as one bracketed paste, then submits; agents fold a
+ *  trailing newline into pasted text, so Enter has to be its own keystroke. */
 export function sendToTerm(id: string, text: string): void {
   client!.send({ type: "input", id, data: `\x1b[200~${text}\x1b[201~` });
   setTimeout(() => client!.send({ type: "input", id, data: "\r" }), 200);

@@ -1,5 +1,5 @@
 const { contextBridge, ipcRenderer } = require('electron');
-const callbacks = { created: [], exit: [], cwd: [], busy: [], data: [], sessions: [], settings: [], extensions: [], ask: [], windowFocused: [], hotkeySummoned: [], menu: [], canvas: [] };
+const callbacks = { created: [], exit: [], cwd: [], busy: [], data: [], sessions: [], settings: [], extensions: [], ask: [], windowFocused: [], hotkeySummoned: [], menu: [], canvas: [], server: [] };
 // Drawings per terminal, pushed by the test over test:canvas as the deck-canvas skill would post them.
 const canvasFrames = {};
 ipcRenderer.on('test:canvas', (_event, termId, frame) => { const frames = canvasFrames[termId] ?? []; const existing = frames.find(f => f.title.trim().toLowerCase() === frame.title.trim().toLowerCase()); canvasFrames[termId] = existing ? frames.map(f => f === existing ? { ...frame, id: existing.id, title: existing.title, createdAt: existing.createdAt } : f) : [...frames, frame]; callbacks.canvas.forEach(cb => cb(termId, canvasFrames[termId])); });
@@ -48,6 +48,8 @@ const sessions = [
 ipcRenderer.on('test:sessions', (_event, next) => { sessions.splice(0, sessions.length, ...next); callbacks.sessions.forEach(callback => callback(sessions)); });
 const off = (kind,cb) => { callbacks[kind].push(cb); return () => callbacks[kind].splice(callbacks[kind].indexOf(cb),1); };
 let zoom = 0;
+let serverStatus = {state:'listening',port:47801,requestedPort:47801,failures:0,since:0};
+let serverRetries = 0;
 const recoveryTest = process.argv.includes('--deck-recovery-test');
 let remembered = recoveryTest ? ipcRenderer.sendSync('test:recovery-load') : [];
 if (recoveryTest) { terms.splice(0); next = Math.max(next, ...remembered.map(tab => Number(tab.id) || 0)); }
@@ -62,6 +64,7 @@ contextBridge.exposeInMainWorld('deck', {
  extensions:{get:()=>ipcRenderer.invoke('test:catalog'),onChanged:cb=>off('extensions',cb),saveTheme:value=>ipcRenderer.invoke('test:save-theme',value),enablePlugin:(_path,enabled)=>ipcRenderer.invoke('test:enable',enabled),installPlugin:async()=>null,importTheme:async()=>null,openFolder:async()=>{}},
  term:{list:async()=>terms,create:async(opts)=>{const meta={...opts,id:String(++next),cwd:opts.cwd||'/Users/demo/www/deck'};terms.push(meta);callbacks.created.forEach(cb=>cb(meta));return meta},onCreated:cb=>off('created',cb),onExit:cb=>off('exit',cb),onCwd:cb=>off('cwd',cb),onBusy:cb=>off('busy',cb),onData:cb=>off('data',cb),attach:async(id)=> ({sequence:0,buffer:id==='1'? '\x1b[1mCodex\x1b[0m\r\n\r\n  /Users/demo/www/deck\r\n\r\n› Make Deck my everyday terminal.\r\n\r\n• Codex and Claude now share session tracking, history search,\r\n  and pull request review tools.\r\n\r\n• Running checks…\r\n\r\n\x1b[32m✓\x1b[0m TypeScript checks passed\r\n\x1b[32m✓\x1b[0m Session and transcript tests passed\r\n\r\n› ': '\x1b[32m~/www/deck\x1b[0m \x1b[90mgit:(main)\x1b[0m\r\n❯ '}), resize:()=>{},input:(id,data)=>terminalInputs.push({id,data}),pathForFile:file=>'/tmp/'+file.name,kill:id=>{terms.splice(terms.findIndex(t=>t.id===id),1);callbacks.exit.forEach(cb=>cb(id,0,true))},place:(id,placement)=>{const term=terms.find(t=>t.id===id);if(!term)return;if(placement.layer!==undefined)term.layer=placement.layer;if(placement.group!==undefined)term.group=placement.group??undefined},remembered:async()=>{if(recoveryTest)await new Promise(resolve=>setTimeout(resolve,400));return remembered},remember:(tabs,workspace)=>{remembered=tabs;if(recoveryTest)ipcRenderer.send('test:recovery-save',tabs,workspace)},onPlaced:()=>()=>{},onFocus:()=>()=>{}},
   app:{ready:()=>{}},
+  server:{status:async()=>serverStatus,retry:async()=>{serverRetries++},onStatus:cb=>off('server',cb)}, setServerStatus:status=>{serverStatus=status;callbacks.server.forEach(cb=>cb(status))}, serverRetries:()=>serverRetries,
  titles:{get:async()=>undefined,onChanged:()=>()=>{}},
  history:{list:async()=>[],focus:()=>{},forget:async()=>{},takeLastClosed:async()=>undefined,reopened:()=>{}},
  sessions:{list:async()=>sessions,onChanged:cb=>off('sessions',cb),hooksInstalled:async()=>true,installHooks:async()=>({installed:true,path:'/tmp/mock'}),remove:async()=>{},unping:()=>{},pullRequests:async(id)=>sessionPrs[id]??[]},
