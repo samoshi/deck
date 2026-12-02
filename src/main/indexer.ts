@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promptTitle, sessionKey, type Agent } from "../shared/agents.js";
 import { openDb } from "./db.js";
+import { nameSession } from "./sessions.js";
 import { parseTranscriptLine, type TranscriptMetadata, type TranscriptMessage } from "./transcripts.js";
 
 const PROJECTS_DIR = path.join(os.homedir(), ".claude", "projects");
@@ -40,6 +41,7 @@ export async function indexFile(filePath: string, agent: Agent): Promise<void> {
   };
   const rows: TranscriptMessage[] = [];
   let title: string | undefined;
+  let name: { text: string; rank: number } | undefined;
   let pending = Buffer.alloc(0);
   const stream = fs.createReadStream(filePath, { start: offset });
   for await (const chunk of stream) {
@@ -54,6 +56,7 @@ export async function indexFile(filePath: string, agent: Agent): Promise<void> {
       try {
         const parsed = parseTranscriptLine(line, meta);
         if (parsed.title) title = parsed.title;
+        if (parsed.name && (parsed.nameRank ?? 0) >= (name?.rank ?? 0)) name = { text: parsed.name, rank: parsed.nameRank ?? 0 };
         if (parsed.message) rows.push({ ...parsed.message, key: parsed.message.key ?? `offset:${start}` });
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
@@ -82,6 +85,7 @@ export async function indexFile(filePath: string, agent: Agent): Promise<void> {
       ON CONFLICT(path) DO UPDATE SET offset = excluded.offset, mtime = excluded.mtime, metadata = excluded.metadata`)
       .run(filePath, offset, stat.mtimeMs, JSON.stringify(meta));
   })();
+  if (name && !meta.skip) nameSession(id, name.text, name.rank < 2);
 }
 
 /** Where a session's transcript was indexed from, for sessions whose hooks
@@ -116,7 +120,33 @@ function enqueue(file: string): Promise<void> {
   return indexing;
 }
 
+/** The best session name in a transcript: the last /rename, else the last
+ *  name the agent derived. */
+export function transcriptName(text: string): { text: string; rank: number } | undefined {
+  let best: { text: string; rank: number } | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.includes('"custom-title"') && !line.includes('"agent-name"')) continue;
+    try {
+      const parsed = parseTranscriptLine(line, { agent: "claude", sessionId: "", project: "" });
+      if (parsed.name && (parsed.nameRank ?? 0) >= (best?.rank ?? 0)) best = { text: parsed.name, rank: parsed.nameRank ?? 0 };
+    } catch { /* a torn line is skipped */ }
+  }
+  return best;
+}
+
+// Transcripts are indexed from where the last run stopped, so a session
+// renamed before deck learned to read names would never show it.
+async function backfillNames(): Promise<void> {
+  const rows = openDb().prepare("SELECT session_id, transcript_path FROM agent_sessions WHERE name IS NULL AND status != 'ended' AND transcript_path IS NOT NULL")
+    .all() as { session_id: string; transcript_path: string }[];
+  for (const row of rows) {
+    const found = transcriptName(await fs.promises.readFile(row.transcript_path, "utf8").catch(() => ""));
+    if (found) nameSession(row.session_id, found.text, found.rank < 2);
+  }
+}
+
 export function startIndexer(): void {
+  void backfillNames().catch((error) => console.warn("Could not backfill session names:", error));
   const roots = [PROJECTS_DIR, ...CODEX_DIRS];
   const files = roots.flatMap(listTranscripts);
   setProgress({ scanned: 0, total: files.length, done: files.length === 0 });

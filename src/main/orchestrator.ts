@@ -7,9 +7,9 @@ import { createIssue, getBoardCache, searchIssues } from "./board/board.js";
 import { boardProvider } from "./board/provider.js";
 import { attentionReasons, getPrInbox, prsAwaitingReview, refreshPrInbox, type InboxPr } from "./prInbox.js";
 import { listRepos } from "./providers.js";
-import { createTerm, fileTermInGroup, sendToTerm } from "./pty.js";
+import { announcePing, createTerm, fileTermInGroup, sendToTerm } from "./pty.js";
 import { getSettings } from "./settings.js";
-import { listSessions } from "./sessions.js";
+import { listSessions, pingSession, unpingTerm } from "./sessions.js";
 
 // The tools the agent page's assistant gets, served over MCP (streamable
 // HTTP, JSON responses) from deck's own server. This is what turns "ask deck"
@@ -57,7 +57,7 @@ function describeInbox() {
 const tools: Tool[] = [
   {
     name: "list_sessions",
-    description: "Live agent sessions deck tracks (Claude Code and Codex), with status, project, ticket and terminal. Statuses: working, needs_input, needs_review, idle.",
+    description: "Live agent sessions deck tracks (Claude Code and Codex), with status, project, ticket, terminal, the name given with /rename, and ping_reason when pinged. Statuses: working, needs_input, needs_review, idle.",
     inputSchema: schema({}),
     run: async () => sharedSessions(),
   },
@@ -101,6 +101,33 @@ const tools: Tool[] = [
       if (!args.group) return { term_id: meta.id, cwd, agent };
       const { group } = await fileTermInGroup(meta.id, String(args.group));
       return { term_id: meta.id, cwd, agent, group };
+    },
+  },
+  {
+    name: "ping_session",
+    description: "Make a deck tab stand out because it needs the user: it moves to a Needs you section at the top of the sidebar, glows, shows the reason, and a desktop notification goes out. Clears when the user focuses or types into the tab, or with unping_session. Give session_id or term_id.",
+    inputSchema: schema({
+      session_id: str("Session id from list_sessions"),
+      term_id: str("Terminal id, when the session id is unknown"),
+      reason: str("What the user needs to do, in a few words; shown on the tab and in the notification"),
+    }, ["reason"]),
+    run: async (args) => {
+      if (!args.session_id && !args.term_id) throw new Error("Give session_id or term_id");
+      const reason = String(args.reason).trim();
+      if (!reason) throw new Error("Give a reason");
+      const session = pingSession({ sessionId: args.session_id ? String(args.session_id) : undefined, termId: args.term_id ? String(args.term_id) : undefined }, reason);
+      announcePing(session.term_id!, session.name || session.title || "A session", reason);
+      return { session_id: session.session_id, term_id: session.term_id, pinged: true };
+    },
+  },
+  {
+    name: "unping_session",
+    description: "Clear a ping set with ping_session. Give session_id or term_id.",
+    inputSchema: schema({ session_id: str("Session id from list_sessions"), term_id: str("Terminal id") }),
+    run: async (args) => {
+      const termId = args.term_id ? String(args.term_id) : listSessions().find((s) => s.session_id === args.session_id)?.term_id;
+      if (!termId) throw new Error(args.session_id ? "That session is not running in a deck terminal" : "Give session_id or term_id");
+      return { term_id: termId, cleared: unpingTerm(termId) };
     },
   },
   {

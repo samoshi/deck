@@ -27,7 +27,7 @@ export function contentText(content: unknown): string {
 }
 
 /** Rollouts contain tool traffic and injected instructions as well as chat. */
-export function parseTranscriptLine(line: string, meta: TranscriptMetadata): { message?: TranscriptMessage; title?: string } {
+export function parseTranscriptLine(line: string, meta: TranscriptMetadata): { message?: TranscriptMessage; title?: string; name?: string; nameRank?: number } {
   const row = JSON.parse(line);
   if (!row || typeof row !== "object") return {};
   const ts = Date.parse(row.timestamp);
@@ -36,6 +36,10 @@ export function parseTranscriptLine(line: string, meta: TranscriptMetadata): { m
   let key: string | undefined;
   if (meta.agent === "claude") {
     if (row.type === "summary" && typeof row.summary === "string") return { title: row.summary };
+    // /rename writes custom-title; agent-name is the shorter label Claude
+    // derives, used only when the user never named the session.
+    if (row.type === "custom-title" && typeof row.customTitle === "string" && row.customTitle.trim()) return { name: row.customTitle.trim(), nameRank: 2 };
+    if (row.type === "agent-name" && typeof row.agentName === "string" && row.agentName.trim()) return { name: row.agentName.trim(), nameRank: 1 };
     if (row.isSidechain || !["user", "assistant"].includes(row.type)) return {};
     role = row.message?.role ?? row.type;
     text = contentText(row.message?.content);

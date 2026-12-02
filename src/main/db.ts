@@ -80,6 +80,9 @@ const migrations: string[] = [
   `ALTER TABLE agent_sessions ADD COLUMN topic TEXT;
    ALTER TABLE agent_sessions ADD COLUMN prompt_count INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE agent_sessions ADD COLUMN recent_prompts TEXT NOT NULL DEFAULT '[]';`,
+  `ALTER TABLE agent_sessions ADD COLUMN name TEXT;
+   ALTER TABLE agent_sessions ADD COLUMN ping_reason TEXT;
+   ALTER TABLE agent_sessions ADD COLUMN pinged_at INTEGER;`,
 ];
 
 export function openDb(): Database.Database {

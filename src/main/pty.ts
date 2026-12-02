@@ -1,6 +1,6 @@
 import { terminalEnv } from "./ptyEnv.js";
 import { agentCommand, sessionAgent, sessionKey, type AgentLaunch } from "../shared/agents.js";
-import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
+import { app, BrowserWindow, ipcMain, Notification, type WebContents } from "electron";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { SERVER_PORT } from "./port.js";
 import type { ClientMessage, HostMessage, SpawnRequest, TermMeta as HostTermMeta } from "./ptyHost.js";
-import { clearTermLinks, linkTermToIssue, linkTermToWorkspace, moveTermSessions, placeTerm, registerAgentTerm, endTermSessions, rememberTabs, rememberedTabs, termPlacement, termWorkspace, updateForegroundSession } from "./sessions.js";
+import { clearTermLinks, linkTermToIssue, linkTermToWorkspace, moveTermSessions, placeTerm, registerAgentTerm, endTermSessions, unpingTerm, rememberTabs, rememberedTabs, termPlacement, termWorkspace, updateForegroundSession } from "./sessions.js";
 import { getSettings, updateSettings } from "./settings.js";
 import { closeMissing, noteTabs, recordClose, recordOpen } from "./history.js";
 import { groupNamed, pruneGroups, workspaceOf, type RememberedTab } from "../shared/settings.js";
@@ -365,7 +365,11 @@ export async function startPtyHost(): Promise<void> {
     return terms.filter((meta) => visibleTo(event.sender, meta)).map(placed);
   });
   ipcMain.handle("term:attach", (event, id: string) => client!.attach(id, event.sender));
-  ipcMain.on("term:input", (_e, id: string, data: string) => client!.send({ type: "input", id, data }));
+  ipcMain.on("term:input", (_e, id: string, data: string) => {
+    unpingTerm(id);
+    client!.send({ type: "input", id, data });
+  });
+  ipcMain.on("term:unping", (_e, id: string) => unpingTerm(id));
   ipcMain.on("term:resize", (_e, id: string, cols: number, rows: number) =>
     client!.send({ type: "resize", id, cols, rows }),
   );
@@ -421,6 +425,29 @@ export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta
 
 /** Types into a terminal as one bracketed paste, then submits; agents fold a
  *  trailing newline into pasted text, so Enter has to be its own keystroke. */
+// Held until clicked or closed: macOS drops the click of a notification
+// that has been garbage collected.
+const pingNotices = new Set<Notification>();
+
+/** Tells the user, outside deck, that a tab needs them; clicking it brings
+ *  deck forward on that tab. */
+export function announcePing(termId: string, title: string, reason: string): void {
+  if (!Notification.isSupported()) return;
+  const notice = new Notification({ title: `${title} needs you`, body: reason });
+  pingNotices.add(notice);
+  notice.on("close", () => pingNotices.delete(notice));
+  notice.on("click", () => {
+    pingNotices.delete(notice);
+    const window = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+    if (!window) return;
+    window.show();
+    window.focus();
+    app.focus({ steal: true });
+    window.webContents.send("term:focus", termId);
+  });
+  notice.show();
+}
+
 /** Files a running terminal under the group called `name` in its layer,
  *  making the group if needed; an empty name takes it out of its group. */
 export async function fileTermInGroup(termId: string, name: string): Promise<{ term_id: string; group: string | null }> {
