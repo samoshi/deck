@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrangePane, paneIds, releasePane, removePane, renamePane, splitFor, splitPane, syncLayouts, type PaneLayout } from "../src/renderer/src/terminal/layout.js";
+import { arrangePane, paneAfterClose, paneIds, releasePane, removePane, renamePane, splitFor, splitPane, syncLayouts, type PaneLayout } from "../src/renderer/src/terminal/layout.js";
 
 const split = (first: string, second: string, ratio = 0.5): PaneLayout =>
   ({ direction: "row", ratio, first: { termId: first }, second: { termId: second } });
@@ -130,5 +130,28 @@ describe("releasePane", () => {
     const released = releasePane([other, { termId: "c" }], "c");
     expect(released[0]).toBe(other);
     expect(released).toEqual([other, { termId: "c" }]);
+  });
+});
+
+describe("paneAfterClose", () => {
+  it("lands on the other pane of a pair, whichever side closes", () => {
+    expect(paneAfterClose(split("a", "b"), "a")).toBe("b");
+    expect(paneAfterClose(split("a", "b"), "b")).toBe("a");
+  });
+
+  it("picks the neighbour that sat against the closed pane in a deeper tree", () => {
+    // a | (b | c): closing a goes to b, closing c goes to b, closing b goes to c.
+    const layout: PaneLayout = { direction: "row", ratio: 0.5, first: { termId: "a" }, second: split("b", "c") };
+    expect(paneAfterClose(layout, "a")).toBe("b");
+    expect(paneAfterClose(layout, "c")).toBe("b");
+    expect(paneAfterClose(layout, "b")).toBe("c");
+    // (a | b) | c: closing c goes to b, the pane right beside it.
+    const left: PaneLayout = { direction: "row", ratio: 0.5, first: split("a", "b"), second: { termId: "c" } };
+    expect(paneAfterClose(left, "c")).toBe("b");
+  });
+
+  it("answers with nothing for a lone pane or a tab the tree does not hold", () => {
+    expect(paneAfterClose({ termId: "a" }, "a")).toBeUndefined();
+    expect(paneAfterClose(split("a", "b"), "zzz")).toBeUndefined();
   });
 });

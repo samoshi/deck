@@ -53,7 +53,9 @@ export const keybindInfos: KeybindInfo[] = [
   { id: "history", label: "Tab history", group: "Workbench", default: platformDefault("Meta+Y", "Ctrl+Shift+Y") },
   { id: "tab.new", label: "New terminal tab", group: "Terminal", default: platformDefault("Meta+T", "Ctrl+Shift+T") },
   { id: "tab.newAgent", label: "New tab running the default agent", group: "Terminal", default: platformDefault("Meta+Shift+N", "Alt+Shift+N") },
-  { id: "tab.close", label: "Close the active tab", group: "Terminal", default: platformDefault("Meta+W", "Ctrl+Shift+W") },
+  // The one exception: Ctrl+W closes the tab, as in a browser, and gives up
+  // delete-word at the prompt (Alt+Backspace still does that).
+  { id: "tab.close", label: "Close the active tab", group: "Terminal", default: platformDefault("Meta+W", "Ctrl+W") },
   { id: "tab.reopen", label: "Reopen the last closed tab", group: "Terminal", default: platformDefault("Meta+Shift+T", "Alt+Shift+T") },
   { id: "tab.next", label: "Next tab", group: "Terminal", default: "Ctrl+Tab" },
   { id: "tab.prev", label: "Previous tab", group: "Terminal", default: "Ctrl+Shift+Tab" },

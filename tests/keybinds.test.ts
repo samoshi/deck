@@ -27,6 +27,12 @@ describe("keybinds", () => {
     expect(matchKeybind(keybinds, press({ key: "n", code: "KeyN", metaKey: true }))).toBe("window.new");
   });
 
+  it.skipIf(isMac)("closes the tab on Ctrl+W, leaving Ctrl+Shift+W free", () => {
+    const keybinds = resolveKeybinds({});
+    expect(matchKeybind(keybinds, press({ key: "w", code: "KeyW", ctrlKey: true }))).toBe("tab.close");
+    expect(matchKeybind(keybinds, press({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true }))).toBeUndefined();
+  });
+
   it("leaves a command whose chord was cleared unbound", () => {
     const keybinds = resolveKeybinds({ "tab.new": "" });
     expect(matchKeybind(keybinds, press({ key: "t", code: "KeyT", metaKey: true }))).toBeUndefined();

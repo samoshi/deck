@@ -98,9 +98,11 @@ export function rememberedTabs(): Record<string, RememberedTab[]> {
   return kvGet<Record<string, RememberedTab[]>>(REMEMBERED_TABS_KEY) ?? {};
 }
 
-/** Replaces one workspace's remembered tabs, leaving the others alone. */
-export function rememberTabs(workspace: string, tabs: RememberedTab[]): void {
-  kvSet(REMEMBERED_TABS_KEY, { ...rememberedTabs(), [workspace]: tabs });
+/** Replaces one window's tabs in a workspace, preserving other windows. */
+export function rememberTabs(workspace: string, tabs: RememberedTab[], windowSet = "main"): void {
+  const remembered = rememberedTabs();
+  const others = (remembered[workspace] ?? []).filter((tab) => (tab.windowSet ?? "main") !== windowSet);
+  kvSet(REMEMBERED_TABS_KEY, { ...remembered, [workspace]: [...others, ...tabs.map((tab) => ({ ...tab, windowSet }))] });
 }
 
 /** Moves a terminal's sessions along with it to another workspace. */

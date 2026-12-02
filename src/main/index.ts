@@ -27,7 +27,6 @@ import {
   ipcMain,
   nativeImage,
   screen,
-  shell,
   Tray,
 } from "electron";
 import fs from "node:fs";
@@ -37,6 +36,7 @@ import trayIcon from "../../resources/trayTemplate.png?asset";
 import trayIcon2x from "../../resources/trayTemplate@2x.png?asset";
 import type { DeckSettings } from "../shared/settings.js";
 import { askDeck, resetAsk } from "./ask.js";
+import { sendLinksToBrowser } from "./links.js";
 import type { AskEvent } from "./agentTurn.js";
 import { startAutoFix } from "./autofix.js";
 import {
@@ -245,10 +245,7 @@ function createWindow(role: WindowRole, from?: BrowserWindow, set: string = role
     if (sibling) wins.set(role, sibling);
     else wins.delete(role);
   });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
-    return { action: "deny" };
-  });
+  sendLinksToBrowser(win.webContents);
 
   if (process.env.ELECTRON_RENDERER_URL) {
     win.loadURL(process.env.ELECTRON_RENDERER_URL);
@@ -617,8 +614,15 @@ app.whenReady().then(async () => {
   ipcMain.handle("board:sync", () => syncBoard().catch(() => getBoardCache()));
   // An existing install predates events added since; appending is a no-op
   // when nothing is missing, and consent was given by the original install.
-  for (const agent of ["claude", "codex"] as const)
-    if (hooksInstalled(agent)) installHooks(agent);
+  // A refresh that fails must not stop the handlers below from registering:
+  // that leaves deck up without its settings.
+  for (const agent of ["claude", "codex"] as const) {
+    try {
+      if (hooksInstalled(agent)) installHooks(agent);
+    } catch (err) {
+      logFatal(`refreshing ${agent} hooks`, err);
+    }
+  }
   ipcMain.handle("hooks:installed", (_e, agent: Agent = "claude") =>
     hooksInstalled(agent),
   );

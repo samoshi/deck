@@ -17,6 +17,12 @@ export function pausedTab(tab: RememberedTab): TermTab {
   };
 }
 
+/** A process can exit before Deck during OS shutdown, or disappear with its
+ *  host. Keep the tab recoverable until the user explicitly closes it. */
+export function exitedTab(tab: TermTab): TermTab {
+  return { ...tab, paused: true, busy: false };
+}
+
 /** The tab list deck opens with. The remembered list holds the order deck last
  *  had, so it drives the merge: a terminal still running takes its own place,
  *  anything deck remembers but no longer has comes back paused, and a terminal

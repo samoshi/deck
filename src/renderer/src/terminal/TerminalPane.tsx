@@ -16,6 +16,8 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 
+// The main process sends whatever reaches window.open to the default browser.
+const openLink = (url: string) => void window.open(url);
 
 export interface TerminalPaneProps {
   termId: string;
@@ -63,10 +65,14 @@ export function TerminalPane({ termId, cwd, busy, active, focused = active, onTi
       ...appearance,
       macOptionIsMeta: true,
       scrollback: 10_000,
+      // OSC 8 hyperlinks. xterm's own handler asks to confirm, then opens a
+      // blank window and sets its location afterwards, which reaches deck's
+      // window-open handler as about:blank and never as the link.
+      linkHandler: { activate: (_event, uri) => openLink(uri) },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.loadAddon(new WebLinksAddon((_event, url) => window.open(url)));
+    term.loadAddon(new WebLinksAddon((_event, url) => openLink(url)));
     term.open(host);
     term.attachCustomKeyEventHandler((event) => {
       // xterm bails out of its own keydown handling, preventDefault included,

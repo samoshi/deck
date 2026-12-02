@@ -1,11 +1,12 @@
-import { sessionAgent, sessionKey, type AgentLaunch } from "../../shared/agents.js";
+import { commandSessionId, sessionAgent, sessionKey, type AgentLaunch } from "../../shared/agents.js";
 import type { TermMeta } from "../../main/pty.js";
 import type { AgentSession } from "../../main/sessions.js";
 import type { Worktree } from "../../main/worktrees.js";
 import { layerColors, layerOf, type TabGroup } from "../../shared/settings.js";
 import { paneReleased, paneRenamed } from "./lib/bus.js";
-import { restoredTabs } from "./lib/restore.js";
+import { exitedTab, restoredTabs } from "./lib/restore.js";
 import { useSettings } from "./lib/useSettings.js";
+import { paneAfterClose } from "./terminal/layout.js";
 import {
   createContext,
   useCallback,
@@ -112,9 +113,12 @@ const Ctx = createContext<TabStore | null>(null);
 export function TabProvider({ children }: { children: ReactNode }) {
   const [tabs, setTabs] = useState<TermTab[]>([]);
   const [activeId, setActiveId] = useState<string>();
-  const [ready, setReady] = useState(false);
+  const [loadedScope, setLoadedScope] = useState<string>();
   const [worktreeClose, setWorktreeClose] = useState<WorktreeClose>();
   const settings = useSettings();
+  // Read by closeTab, which stays one stable callback.
+  const paneLayoutsRef = useRef(settings?.paneLayouts);
+  paneLayoutsRef.current = settings?.paneLayouts;
 
   const toTab = (meta: TermMeta): TermTab => ({
     termId: meta.id,
@@ -126,7 +130,9 @@ export function TabProvider({ children }: { children: ReactNode }) {
     layerId: meta.layer,
     groupId: meta.group,
     agent: meta.agent ?? (/^codex(?:\s|$)/.test(meta.command ?? "") ? "codex" : /^claude(?:\s|$)/.test(meta.command ?? "") ? "claude" : undefined),
-    sessionId: meta.sessionId ?? (meta.command?.startsWith("codex resume ") ? sessionKey("codex", /codex resume ['"]?([^\s'"]+)/.exec(meta.command)?.[1] ?? "") : undefined) ?? /--resume ['"]?([^\s'"]+)/.exec(meta.command ?? "")?.[1],
+    // A Claude tab deck started carries its conversation id in its command,
+    // so it resumes the same conversation even when no hook reported it.
+    sessionId: meta.sessionId ?? (meta.command?.startsWith("codex resume ") ? sessionKey("codex", /codex resume ['"]?([^\s'"]+)/.exec(meta.command)?.[1] ?? "") : undefined) ?? commandSessionId(meta.command),
   });
 
   // The agent running in a tab is only known through its hooks, so a tab
@@ -155,16 +161,22 @@ export function TabProvider({ children }: { children: ReactNode }) {
   // tabs this window sees.
   const windowMode = settings?.windowMode;
   const workspace = settings?.activeWorkspace;
+  const scope = JSON.stringify([workspace, windowMode]);
+  const ready = !!workspace && loadedScope === scope;
   useEffect(() => {
-    void Promise.all([window.deck.term.list(), window.deck.sessions.list(), window.deck.term.remembered()]).then(([terms, sessions, remembered]) => {
+    if (!workspace || !windowMode) return;
+    let cancelled = false;
+    void Promise.all([window.deck.term.list(), window.deck.sessions.list(), window.deck.term.remembered(workspace)]).then(([terms, sessions, remembered]) => {
+      if (cancelled) return;
       const order: string[] = JSON.parse(localStorage.getItem("deck.tab.order") ?? "[]");
       const rank = (id: string) => { const i = order.indexOf(id); return i < 0 ? order.length : i; };
       const live = [...terms].sort((a, b) => rank(a.id) - rank(b.id)).map((meta) => withSession(toTab(meta), sessions));
       setTabs(restoredTabs(live, remembered));
       setActiveId((active) => terms.some((term) => term.id === active) ? active : live.at(-1)?.termId);
-      setReady(true);
+      setLoadedScope(scope);
     });
-  }, [windowMode, workspace]);
+    return () => { cancelled = true; };
+  }, [windowMode, workspace, scope]);
 
   // What each terminal's agent called its session, so a tab paused tomorrow
   // still reads as the work it was rather than as "claude".
@@ -246,8 +258,13 @@ export function TabProvider({ children }: { children: ReactNode }) {
     setTabs((tabs) => {
       const i = tabs.findIndex((t) => t.termId === termId);
       const next = tabs.filter((t) => t.termId !== termId);
+      // Closing one pane of a split stays in the split, on the pane that
+      // takes its space; only a tab with no split falls back to list order.
+      const neighbour = (paneLayoutsRef.current ?? [])
+        .map((layout) => paneAfterClose(layout, termId))
+        .find((id) => id && next.some((t) => t.termId === id));
       setActiveId((active) =>
-        active === termId ? next[Math.min(i, next.length - 1)]?.termId : active,
+        active === termId ? neighbour ?? next[Math.min(i, next.length - 1)]?.termId : active,
       );
       return next;
     });
@@ -374,7 +391,10 @@ export function TabProvider({ children }: { children: ReactNode }) {
     setTabs((tabs) => tabs.map((tab) => tab.termId === termId ? { ...tab, busy, command: busy ? command : undefined } : tab));
   }), []);
 
-  useEffect(() => window.deck.term.onExit((id) => closeTab(id, false)), [closeTab]);
+  useEffect(() => window.deck.term.onExit((id, _code, explicitlyClosed) => {
+    if (explicitlyClosed || settings?.restoreTabs === "off") { closeTab(id, false); return; }
+    setTabs((tabs) => tabs.map((tab) => tab.termId === id ? exitedTab(tab) : tab));
+  }), [closeTab, settings?.restoreTabs]);
 
   // Only the active layer's tabs are on screen. The rest keep running and keep
   // their place in the list; they are simply not what this layer is about.
@@ -443,7 +463,7 @@ export function TabProvider({ children }: { children: ReactNode }) {
   // nothing, and skipped entirely when the user asked deck to forget.
   const restoreTabs = settings?.restoreTabs;
   useEffect(() => {
-    if (!ready || !restoreTabs || restoreTabs === "off" || !layers?.length) return;
+    if (!ready || !workspace || !restoreTabs || restoreTabs === "off" || !layers?.length) return;
     window.deck.term.remember(tabs.map((tab) => ({
       id: tab.termId,
       layer: layerOf(tab.layerId, layers),
@@ -453,20 +473,20 @@ export function TabProvider({ children }: { children: ReactNode }) {
       sessionId: tab.sessionId,
       title: tab.customTitle || sessionTitles.current.get(tab.termId) || tab.title,
       customTitle: tab.customTitle,
-    })));
-  }, [tabs, ready, restoreTabs, layers]);
+    })), workspace);
+  }, [tabs, ready, restoreTabs, layers, workspace]);
 
   // On the first load after a quit, the tabs deck is set to bring back running
   // start themselves; the rest wait paused until the user unpauses them.
-  const started = useRef(false);
+  const started = useRef(new Set<string>());
   useEffect(() => {
-    if (!ready || started.current || !restoreTabs || !layers?.length) return;
-    started.current = true;
+    if (!ready || started.current.has(scope) || !restoreTabs || !layers?.length) return;
+    started.current.add(scope);
     if (restoreTabs === "off" || restoreTabs === "paused") return;
     const wanted = tabsRef.current.filter((tab) => tab.paused
       && (restoreTabs === "all" || layerOf(tab.layerId, layers) === activeLayer));
     void wanted.reduce((queue, tab) => queue.then(() => resumeTab(tab.termId)), Promise.resolve());
-  }, [ready, restoreTabs, layers, activeLayer, resumeTab]);
+  }, [ready, scope, restoreTabs, layers, activeLayer, resumeTab]);
 
   const pausedByLayer = useMemo(() => tabs.reduce<Record<string, number>>((counts, tab) => {
     if (!tab.paused || !layers?.length) return counts;

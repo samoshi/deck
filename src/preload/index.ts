@@ -304,9 +304,9 @@ const api = {
       return () => ipcRenderer.removeListener("term:placed", listener);
     },
     /** The tabs this workspace had when deck last ran. */
-    remembered: (): Promise<RememberedTab[]> => ipcRenderer.invoke("term:remembered"),
+    remembered: (workspace?: string): Promise<RememberedTab[]> => ipcRenderer.invoke("term:remembered", workspace),
     /** Writes down the workspace's tabs, paused ones included. */
-    remember: (tabs: RememberedTab[]): void => ipcRenderer.send("term:remember", tabs),
+    remember: (tabs: RememberedTab[], workspace: string): void => ipcRenderer.send("term:remember", tabs, workspace),
     /** Absolute path of a file dragged in from Finder; only the preload may read it. */
     pathForFile: (file: File): string => webUtils.getPathForFile(file),
     onData: (cb: (id: string, data: string, sequence: number) => void): (() => void) => {
@@ -327,8 +327,8 @@ const api = {
       ipcRenderer.on("term:cwd", listener);
       return () => ipcRenderer.removeListener("term:cwd", listener);
     },
-    onExit: (cb: (id: string, code: number) => void): (() => void) => {
-      const listener = (_e: unknown, id: string, code: number) => cb(id, code);
+    onExit: (cb: (id: string, code: number, explicitlyClosed?: boolean) => void): (() => void) => {
+      const listener = (_e: unknown, id: string, code: number, explicitlyClosed?: boolean) => cb(id, code, explicitlyClosed);
       ipcRenderer.on("term:exit", listener);
       return () => ipcRenderer.removeListener("term:exit", listener);
     },

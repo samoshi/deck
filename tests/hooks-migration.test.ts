@@ -44,6 +44,43 @@ describe("provider hook installation", () => {
     expect(stop[0].hooks[0].command).toContain("${DECK_PORT:-47800}");
     expect(installHooks("claude").installed).toBe(false);
   });
+
+  it("leaves a skill folder the user linked elsewhere alone, and still installs the hooks", () => {
+    const home = path.join(state.root, ".claude");
+    const own = path.join(state.root, "my-skills", "deck-review");
+    fs.mkdirSync(own, { recursive: true });
+    fs.writeFileSync(path.join(own, "SKILL.md"), "my own version");
+    fs.rmSync(path.join(home, "skills", "deck-review"), { recursive: true, force: true });
+    fs.symlinkSync(own, path.join(home, "skills", "deck-review"), "junction");
+    fs.writeFileSync(path.join(home, "settings.json"), "{}");
+    expect(installHooks("claude").installed).toBe(true);
+    expect(fs.readFileSync(path.join(own, "SKILL.md"), "utf8")).toBe("my own version");
+    expect(hooksInstalled("claude")).toBe(true);
+  });
+
+  it("still installs the hooks when a skill folder cannot be written or looked at", () => {
+    // What Windows hit on a Linux link over \\wsl.localhost: mkdir failed
+    // with ENOENT and took deck's startup down with it.
+    const home = path.join(state.root, ".claude");
+    fs.rmSync(path.join(home, "skills"), { recursive: true, force: true });
+    const realMkdir = fs.mkdirSync;
+    const mkdir = vi.spyOn(fs, "mkdirSync").mockImplementation(((dir: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
+      if (String(dir).includes(`${path.sep}skills${path.sep}`)) throw Object.assign(new Error(`ENOENT: mkdir '${dir}'`), { code: "ENOENT" });
+      return realMkdir(dir, options);
+    }) as typeof fs.mkdirSync);
+    try {
+      for (const lstatThrows of [false, true]) {
+        fs.writeFileSync(path.join(home, "settings.json"), "{}");
+        const lstat = lstatThrows ? vi.spyOn(fs, "lstatSync").mockImplementation(() => { throw Object.assign(new Error("EISDIR"), { code: "EISDIR" }); }) : undefined;
+        expect(() => installHooks("claude")).not.toThrow();
+        expect(hooksInstalled("claude")).toBe(true);
+        lstat?.mockRestore();
+      }
+      expect(mkdir.mock.calls.some(([dir]) => String(dir).includes("skills"))).toBe(true);
+    } finally {
+      mkdir.mockRestore();
+    }
+  });
 });
 
 describe("database upgrade", () => {

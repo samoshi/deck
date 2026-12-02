@@ -48,8 +48,9 @@ describe("Windows default keybinds", () => {
     const chords = Object.values(defaultKeybinds);
     expect(new Set(chords).size).toBe(chords.length);
     expect(chords.some((chord) => chord.startsWith("Meta") || chord.startsWith("Ctrl+Alt"))).toBe(false);
-    // Ctrl+<letter> belongs to the shell (^C, ^D, ^W, ^R …).
-    expect(chords.filter((chord) => /^Ctrl\+[A-Z]$/.test(chord))).toEqual([]);
+    // Ctrl+<letter> belongs to the shell (^C, ^D, ^R …), except Ctrl+W,
+    // which closes the tab as in a browser.
+    expect(chords.filter((chord) => /^Ctrl\+[A-Z]$/.test(chord))).toEqual(["Ctrl+W"]);
   });
 });
 

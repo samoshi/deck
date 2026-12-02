@@ -18,6 +18,7 @@
     "setup:win": "npm ci --ignore-scripts && node node_modules/electron/install.js && node node_modules/esbuild/install.js && node scripts/rebuild-native.mjs",
     "postinstall": "node scripts/rebuild-native.mjs && node scripts/brand-dev-electron.mjs",
     "test:ui": "npm run build && node scripts/ui-smoke.mjs",
+    "test:recovery": "npm run build && node scripts/ui-recovery.mjs",
     "test:pty": "npm run build && node scripts/pty-smoke.mjs",
     "demo:gif": "node scripts/readme-gif.mjs",
     "dist": "electron-vite build && electron-builder --mac --publish never",
