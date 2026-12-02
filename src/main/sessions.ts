@@ -31,6 +31,11 @@ export interface AgentSession {
   workspace: string | null;
   /** The agent's decisions summary, set when it asks for review before pushing. */
   review_note: string | null;
+  /** The name the user gave the session in the agent itself (Claude Code's /rename). */
+  name: string | null;
+  /** Why a coordinator pinged the user about this session; null when not pinged. */
+  ping_reason: string | null;
+  pinged_at: number | null;
   started_at: number;
   updated_at: number;
 }
@@ -171,6 +176,43 @@ export function onSessionsChanged(cb: () => void): () => void {
 
 function notify(): void {
   for (const cb of listeners) cb();
+}
+
+/** Records the name the session was given in the agent, from its transcript.
+ *  A `fallback` name (one the agent derived) never replaces an existing one. */
+export function nameSession(id: string, name: string, fallback = false): void {
+  const changed = openDb().prepare(`UPDATE agent_sessions SET name = ? WHERE session_id = ? AND ${fallback ? "name IS NULL" : "name IS NOT ?"}`)
+    .run(...(fallback ? [name, id] : [name, id, name])).changes;
+  if (changed > 0) notify();
+}
+
+// Terminals holding a pinged session, so a keystroke can be checked against
+// them without a database write per key.
+let pingedTerms: Set<string> | undefined;
+const pinged = (): Set<string> => pingedTerms ??= new Set(
+  (openDb().prepare("SELECT term_id FROM agent_sessions WHERE ping_reason IS NOT NULL AND term_id IS NOT NULL").all() as { term_id: string }[]).map((row) => row.term_id),
+);
+
+/** Flags a running session as needing the user, until they focus or type into its tab. */
+export function pingSession(target: { sessionId?: string; termId?: string }, reason: string): AgentSession {
+  const db = openDb();
+  const session = (target.termId
+    ? db.prepare("SELECT * FROM agent_sessions WHERE term_id = ? AND status != 'ended' ORDER BY updated_at DESC LIMIT 1").get(target.termId)
+    : db.prepare("SELECT * FROM agent_sessions WHERE session_id = ?").get(target.sessionId ?? "")) as AgentSession | undefined;
+  if (!session?.term_id || session.status === "ended") throw new Error("That session is not running in a deck terminal");
+  const at = Date.now();
+  db.prepare("UPDATE agent_sessions SET ping_reason = ?, pinged_at = ? WHERE session_id = ?").run(reason, at, session.session_id);
+  pinged().add(session.term_id);
+  notify();
+  return { ...session, ping_reason: reason, pinged_at: at };
+}
+
+/** Clears the ping on a terminal's session; false when it had none. */
+export function unpingTerm(termId: string): boolean {
+  if (!pinged().delete(termId)) return false;
+  openDb().prepare("UPDATE agent_sessions SET ping_reason = NULL, pinged_at = NULL WHERE term_id = ?").run(termId);
+  notify();
+  return true;
 }
 
 export function removeSession(id: string): void {

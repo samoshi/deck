@@ -74,15 +74,16 @@ function SessionRow({ tab, session, topic, index, indent = 0, group, compact, on
   const cwd = session?.cwd || tab.cwd;
   const git = useGitSummary(cwd);
   const agent = session?.agent ?? tab.agent;
-  const fullTitle = tab.customTitle || session?.title || runningCommand(tab) || (tab.title === "shell" && cwd ? baseName(cwd) : tab.title) || "Terminal";
+  const fullTitle = tab.customTitle || session?.name || session?.title || runningCommand(tab) || (tab.title === "shell" && cwd ? baseName(cwd) : tab.title) || "Terminal";
   // An agent tab is labelled by a short name for its work rather than its
   // first prompt; a name the user typed always wins.
   const sessionKey = session?.session_id ?? tab.sessionId;
-  const named = useShortTitle(!tab.customTitle && agent && sessionKey ? `session:${sessionKey}` : undefined, topic ?? session?.title ?? (tab.paused ? tab.title : undefined));
+  const named = useShortTitle(!tab.customTitle && !session?.name && agent && sessionKey ? `session:${sessionKey}` : undefined, topic ?? session?.title ?? (tab.paused ? tab.title : undefined));
   const title = named?.long ?? fullTitle;
   const labels = named ? [named.long, named.short] : [fullTitle];
   const active = activeId === tab.termId;
   const waiting = session && ["needs_input", "needs_review"].includes(session.status);
+  const ping = session?.ping_reason ?? undefined;
   const tone = session ? statusTones[session.status] : undefined;
   const oscColor = tone ? undefined : tab.tabColor;
   const landing = dropZone === "before" || dropZone === "after";
@@ -110,7 +111,8 @@ function SessionRow({ tab, session, topic, index, indent = 0, group, compact, on
       onClick={() => { report({ action: "tab-click" }); onOpen(); }} onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === "Enter") onOpen(); }}
       onDoubleClick={() => { setName(title); setRenaming(true); }}
       onContextMenu={(event) => { event.preventDefault(); setMenu(true); }}
-      className={`group relative flex ${compact ? "min-h-[30px] py-1" : "min-h-[56px] py-2"} cursor-pointer items-center gap-2.5 rounded-md border px-2.5 outline-none focus-visible:border-mut ${tab.paused ? "border-dashed border-edge2 hover:border-edge3" : active ? "border-edge3 bg-card2" : "border-transparent hover:bg-card"}`}>
+      title={ping ? `Needs you: ${ping}` : undefined}
+      className={`group relative flex ${compact ? "min-h-[30px] py-1" : "min-h-[56px] py-2"} ${ping ? "ring-2 ring-accent shadow-[0_0_12px_var(--color-accent)]" : ""} cursor-pointer items-center gap-2.5 rounded-md border px-2.5 outline-none focus-visible:border-mut ${tab.paused ? "border-dashed border-edge2 hover:border-edge3" : active ? "border-edge3 bg-card2" : "border-transparent hover:bg-card"}`}>
       <span className={tab.paused ? "opacity-40" : undefined}><SessionIcon agent={agent} status={session?.status} color={oscColor} /></span>
       <div className="min-w-0 flex-1">
         {renaming ? <input aria-label="Session name" autoFocus value={name} onChange={(event) => setName(event.target.value)}
@@ -122,7 +124,8 @@ function SessionRow({ tab, session, topic, index, indent = 0, group, compact, on
           {git ? <><Icon name="branch" size={10} /><span className="truncate">{git.branch}</span></> : <span className="truncate">{shortPath(cwd)}</span>}
           {agent && <span className="ml-auto shrink-0 text-dim">{agentLabels[agent]}</span>}
         </div>}
-        {waiting && tone && !compact && <div className={`mt-1 text-[10px] ${tone.text}`}>{statusLabels[session.status]}</div>}
+        {ping && <div className="mt-1 flex items-center gap-1.5 text-[10px] text-accent"><span aria-hidden className="h-1.5 w-1.5 shrink-0 animate-ping rounded-full bg-accent" /><span className="truncate">{ping}</span></div>}
+        {waiting && tone && !compact && !ping && <div className={`mt-1 text-[10px] ${tone.text}`}>{statusLabels[session.status]}</div>}
       </div>
       <span className="self-start pt-0.5 text-[10px] text-dim group-hover:hidden">{tab.paused ? "paused" : index < 9 ? `${primaryHint}${index + 1}` : ""}</span>
       {dropZone === "into" && <div aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md border-2 border-accent/70 bg-accent/10">
@@ -355,7 +358,7 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
   }, {});
   const waitingByLayer = allTabs.reduce<Record<string, number>>((counts, tab) => {
     const status = byTerm.get(tab.termId)?.status;
-    if (!layers.length || (status !== "needs_input" && status !== "needs_review")) return counts;
+    if (!layers.length || (status !== "needs_input" && status !== "needs_review" && !byTerm.get(tab.termId)?.ping_reason)) return counts;
     const id = layerOf(tab.layerId, layers);
     counts[id] = (counts[id] ?? 0) + 1;
     return counts;
@@ -450,6 +453,15 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
     input: members.filter((tab) => statusOf(tab) === "needs_input").length,
     review: members.filter((tab) => statusOf(tab) === "needs_review").length,
   });
+  const activeId = useTabs().activeId;
+  const activePinged = Boolean(activeId && byTerm.get(activeId)?.ping_reason);
+  const lastActive = useRef(activeId);
+  // A ping clears when the user moves to its tab, not when it lands on the
+  // tab already open: they may have walked away from that one.
+  useEffect(() => {
+    if (activeId !== lastActive.current && activeId && activePinged) window.deck.sessions.unping(activeId);
+    lastActive.current = activeId;
+  }, [activeId, activePinged]);
   const openTab = (termId: string) => { focusTab(termId); onView("terminal"); };
   const [compact, setCompact] = useState(() => { try { return localStorage.getItem("deck.sidebar.compact") === "1"; } catch { return false; } });
   const toggleCompact = () => setCompact((on) => { try { localStorage.setItem("deck.sidebar.compact", on ? "0" : "1"); } catch { /* per-viewer only */ } return !on; });
@@ -480,7 +492,10 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
   const rows: React.JSX.Element[] = [];
   const done = new Set<string>();
   const drawn = new Set<string>();
-  const membersOf = (group: TabGroup) => visibleTabs.filter((tab) => tab.groupId === group.id);
+  // A pinged tab is lifted out of its group into the Needs you section, and
+  // goes back to its place when the ping clears.
+  const pingedTabs = visibleTabs.filter((tab) => byTerm.get(tab.termId)?.ping_reason);
+  const membersOf = (group: TabGroup) => visibleTabs.filter((tab) => tab.groupId === group.id && !byTerm.get(tab.termId)?.ping_reason);
   const childrenOf = (group: TabGroup) => layerGroups.filter((other) => other.parent === group.id);
   const row = (tab: TermTab, group?: TabGroup, indent = 0) => <SessionRow key={tab.termId} tab={tab} session={byTerm.get(tab.termId)} topic={topicOf(tab)}
     index={tabs.indexOf(tab)} indent={indent} group={group} compact={compact} onGroupWith={groupWith} onPlace={place} onDrag={setDragging}
@@ -506,6 +521,12 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
     for (const member of members) rows.push(row(member, group, depth + 1));
     for (const child of children) groupRows(child, depth + 1);
   };
+  if (pingedTabs.length) {
+    rows.push(<div key="needs-you" className="sticky top-0 z-10 flex items-center gap-1.5 bg-panel px-2 py-1.5 text-[11px] text-accent">
+      <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent" />Needs you<span className="ml-auto text-dim">{pingedTabs.length}</span>
+    </div>);
+    for (const tab of pingedTabs) { done.add(tab.termId); rows.push(row(tab, tab.groupId ? groupById.get(tab.groupId) : undefined)); }
+  }
   if (ownGroup && !ownGroup.parent) groupRows(ownGroup, 0);
   for (const tab of visibleTabs) {
     if (done.has(tab.termId)) continue;
