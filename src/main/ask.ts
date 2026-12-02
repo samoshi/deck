@@ -9,7 +9,7 @@ import { runningFixes } from "./autofix.js";
 import { boardLabel, boardProjects, toolNames } from "./orchestrator.js";
 import { sharingSummary, canShareBoard, canSharePullRequests, canShareTranscripts, sharedSessions, WITHHELD } from "./sharing.js";
 import { attentionReasons, getPrInbox, prsAwaitingReview } from "./prInbox.js";
-import { MCP_URL } from "./server.js";
+import { mcpUrl } from "./server.js";
 import { type AgentSession } from "./sessions.js";
 import { homeDir } from "./platform.js";
 
@@ -163,7 +163,7 @@ export function askDeck(question: string, onEvent: OnEvent, agent: Agent = getSe
     // not about whatever repo happens to be open.
     const outcome = await runTurn({
       agent, model, systemPrompt: SYSTEM_PROMPT, context: askContext(), question, cwd: homeDir(),
-      mcp: { name: MCP_SERVER, url: MCP_URL, tools: toolNames() }, conversation: state.conversation, onEvent,
+      mcp: { name: MCP_SERVER, url: mcpUrl(), tools: toolNames() }, conversation: state.conversation, onEvent,
     });
     saveState(outcome.conversation);
     return outcome.result;

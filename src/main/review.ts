@@ -3,7 +3,7 @@ import { newConversation, runTurn, type AskResult, type Conversation, type OnEve
 import { kvGet, kvSet } from "./db.js";
 import { fileContent, prComments, prDetail, prDiff, type DraftComment } from "./github.js";
 import { schema, str, type Json, type Tool } from "./orchestrator.js";
-import { SERVER_PORT } from "./port.js";
+import { serverPort } from "./port.js";
 import { getSettings } from "./settings.js";
 import { homeDir } from "./platform.js";
 
@@ -166,7 +166,7 @@ export function reviewTools(repo: string, number: number): Tool[] {
   ];
 }
 
-export const reviewMcpUrl = (repo: string, number: number) => `http://127.0.0.1:${SERVER_PORT}/api/mcp/review/${repo}/${number}`;
+export const reviewMcpUrl = (repo: string, number: number) => `http://127.0.0.1:${serverPort()}/api/mcp/review/${repo}/${number}`;
 
 function reviewContext(pr: ReviewPr): string {
   const role = pr.viewer && pr.viewer === pr.author ? "The user is the author of this PR." : "The user is reviewing this PR.";

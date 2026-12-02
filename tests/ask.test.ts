@@ -22,7 +22,7 @@ vi.mock("../src/main/sessions.js", () => ({ listSessions: () => [], markInternal
 vi.mock("../src/main/indexer.js", () => ({ lastMessages: () => [] }));
 vi.mock("../src/main/autofix.js", () => ({ runningFixes: () => [{ repo: "acme/api", number: 7, problem: "ci_failed", termId: "t1", startedAt: 0 }] }));
 vi.mock("../src/main/orchestrator.js", () => ({ boardLabel: () => "Jira", boardProjects: () => ["APP"], toolNames: () => ["list_sessions", "start_agent"] }));
-vi.mock("../src/main/server.js", () => ({ MCP_URL: "http://127.0.0.1:47800/api/mcp" }));
+vi.mock("../src/main/server.js", () => ({ mcpUrl: () => "http://127.0.0.1:47800/api/mcp" }));
 vi.mock("../src/main/prInbox.js", async () => {
   const { attentionReasons, prsAwaitingReview } = await import("../src/main/prInbox.js");
   return { attentionReasons, prsAwaitingReview, getPrInbox: () => state.inbox };

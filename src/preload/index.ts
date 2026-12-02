@@ -28,6 +28,7 @@ import type { BoardCache, BoardColumnStatuses } from "../main/board/types.js";
 import type { AskEvent, AskResult } from "../main/agentTurn.js";
 import type { ReviewDraft, ReviewPr } from "../main/review.js";
 import type { PrInbox } from "../main/prInbox.js";
+import type { ServerStatus } from "../main/serverSupervisor.js";
 import type { AgentSession } from "../main/sessions.js";
 import type { CanvasFrame } from "../main/canvas.js";
 import type { DeckSettings, RememberedTab } from "../shared/settings.js";
@@ -169,6 +170,17 @@ const api = {
   app: {
     /** Tells main this window's UI came up, which is what keeps a live build (liveReload.ts). */
     ready: (): void => ipcRenderer.send("app:ready"),
+  },
+  server: {
+    /** Whether deck's local server (hooks, canvas, review, MCP) is listening, and on which port. */
+    status: (): Promise<ServerStatus> => ipcRenderer.invoke("server:status"),
+    /** Tries to bind again now rather than at the next backoff. */
+    retry: (): Promise<void> => ipcRenderer.invoke("server:retry"),
+    onStatus: (cb: (status: ServerStatus) => void): (() => void) => {
+      const listener = (_e: unknown, status: ServerStatus) => cb(status);
+      ipcRenderer.on("server:status", listener);
+      return () => ipcRenderer.removeListener("server:status", listener);
+    },
   },
   titles: {
     /** The short and longer names for `text`; undefined until a model has named it. */

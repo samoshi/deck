@@ -19,7 +19,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('test:catalog', () => ({ themes: [...builtInThemes, ...customThemes, ...(plugin.enabled ? [pluginTheme] : [])], plugins: [{ ...plugin, source: plugin.enabled ? plugin.source : undefined, themes: plugin.enabled ? plugin.themes : [] }], errors: [], themesDirectory: profile, pluginsDirectory: profile }));
   ipcMain.handle('test:enable', (_event, enabled) => { plugin.enabled = enabled; });
   ipcMain.handle('test:save-theme', (_event, input) => { const theme = { ...parseTheme(input), id: 'custom:' + input.id, source: 'Custom' }; customThemes.push(theme); return theme; });
-  const window = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true }, backgroundColor: '#080808' });
+  const window = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true}, backgroundColor: '#080808' });
   let focusRequests = 0;
   ipcMain.handle('test:focus-window', () => { focusRequests++; });
   const errors = [];
@@ -37,6 +37,17 @@ app.whenReady().then(async () => {
   const chord = (init) => run(`window.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true,cancelable:true,${init}}))`);
   const splitFromWidth = () => run(`Math.round(window.splitFrom.getBoundingClientRect().width)`);
   await wait(800);
+  // A server that cannot listen shows in the titlebar, and clicking retries.
+  const serverAlert = () => run(`document.querySelector('header [role=alert]')?.textContent ?? null`);
+  if (await serverAlert() !== null) throw Error('Server alert shown while the server listens');
+  await run(`window.deck.setServerStatus({state:'retrying',requestedPort:47801,error:'EADDRINUSE on 127.0.0.1:47801',failures:1,since:0})`);
+  await wait(100);
+  if (await serverAlert() !== 'Server down') throw Error('Titlebar did not say the server is down');
+  await run(`document.querySelector('header [role=alert]').click()`);
+  if (await run(`window.deck.serverRetries()`) !== 1) throw Error('Clicking the server alert did not retry');
+  await run(`window.deck.setServerStatus({state:'listening',port:37801,requestedPort:47801,error:'EADDRINUSE on 127.0.0.1:47801',failures:0,since:0})`);
+  await wait(100);
+  if (await serverAlert() !== null) throw Error('Server alert stayed after the server listened on a fallback port');
   await click('Build a better terminal (Codex)');
   await screenshot('normal');
   await click('Change git branch');

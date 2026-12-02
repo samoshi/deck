@@ -23,6 +23,7 @@ import type { Agent } from "../shared/agents.js";
 import {
   app,
   BrowserWindow,
+  dialog,
   globalShortcut,
   ipcMain,
   nativeImage,
@@ -62,7 +63,7 @@ import {
   startPtyHost,
   stopPtyHost,
 } from "./pty.js";
-import { startServer, stopServer } from "./server.js";
+import { onServerStatus, retryServer, serverStatus, startServer, stopServer } from "./server.js";
 import {
   addDrafts,
   askReview,
@@ -150,16 +151,19 @@ function broadcast(channel: string, ...args: unknown[]): void {
     w.webContents.send(channel, ...args);
 }
 
-// Surface main-process crashes instead of dying silently.
-function logFatal(kind: string, err: unknown): void {
+/** One timestamped line in deck-main.log, beside the userData it describes. */
+function logMain(line: string): void {
+  console.log(line);
   try {
-    fs.appendFileSync(
-      path.join(app.getPath("userData"), "deck-main.log"),
-      `${new Date().toISOString()} ${kind}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`,
-    );
+    fs.appendFileSync(path.join(app.getPath("userData"), "deck-main.log"), `${new Date().toISOString()} ${line}\n`);
   } catch {
     // nothing left to do
   }
+}
+
+// Surface main-process crashes instead of dying silently.
+function logFatal(kind: string, err: unknown): void {
+  logMain(`${kind}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
 }
 process.on("uncaughtException", (err) => logFatal("uncaught", err));
 process.on("unhandledRejection", (err) => logFatal("unhandled-rejection", err));
@@ -368,10 +372,31 @@ function createTray(): void {
 
 app.whenReady().then(async () => {
   app.dock?.setIcon(nativeImage.createFromPath(devIcon ?? appIcon));
-  await startPtyHost();
+  // Terminals are handed the server's port, so windows (which bring tabs
+  // back) open only once the first round of binding is over. It starts ahead
+  // of the pty host so a host that fails cannot take the server with it.
+  const serverReady = startServer({ stateFile: path.join(app.getPath("userData"), "server.json"), log: logMain });
+  onServerStatus((status) => broadcast("server:status", status));
+  ipcMain.handle("server:status", () => serverStatus());
+  ipcMain.handle("server:retry", () => retryServer());
+  // A host that cannot be reached, or never answers, used to stop startup
+  // right here: no window, no tray, a Deck process doing nothing. Now the
+  // failure is logged and said, and the rest of Deck comes up.
+  try {
+    await Promise.race([
+      startPtyHost(),
+      new Promise((_resolve, reject) => setTimeout(() => reject(new Error("the pty host did not answer within 20 seconds")), 20_000)),
+    ]);
+  } catch (err) {
+    logFatal("starting the pty host", err);
+    void dialog.showMessageBox({
+      type: "error",
+      message: "Deck could not start its terminals",
+      detail: `${err instanceof Error ? err.message : String(err)}\n\nDetails are in pty-host.log and deck-main.log in ${app.getPath("userData")}.`,
+    });
+  }
   startLiveReload();
   onLiveChanged(installAppMenu);
-  startServer();
   startIndexer();
   startExtensions();
   onExtensionsChanged(() => broadcast("extensions:changed"));
@@ -656,6 +681,9 @@ app.whenReady().then(async () => {
   });
 
   installAppMenu();
+  // Bounded: a previous deck still letting go of the port can hold the round
+  // for a few seconds, and the window should not wait on it.
+  await Promise.race([serverReady, new Promise((resolve) => setTimeout(resolve, 3_000))]);
   createWindow("main");
   createTray();
   applyHotkey();
