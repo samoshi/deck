@@ -12,7 +12,7 @@ import type { ClientMessage, HostMessage, SpawnRequest, TermMeta as HostTermMeta
 import { clearTermLinks, linkTermToIssue, linkTermToWorkspace, moveTermSessions, placeTerm, registerAgentTerm, endTermSessions, rememberTabs, rememberedTabs, termPlacement, termWorkspace, updateForegroundSession } from "./sessions.js";
 import { getSettings, updateSettings } from "./settings.js";
 import { closeMissing, noteTabs, recordClose, recordOpen } from "./history.js";
-import { pruneGroups, workspaceOf, type RememberedTab } from "../shared/settings.js";
+import { groupNamed, pruneGroups, workspaceOf, type RememberedTab } from "../shared/settings.js";
 import { LegacyAgentDetector } from "./legacyAgentDetection.js";
 import { shellArgs, userShell } from "./userShell.js";
 import { isWindows } from "../shared/platform.js";
@@ -421,6 +421,32 @@ export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta
 
 /** Types into a terminal as one bracketed paste, then submits; agents fold a
  *  trailing newline into pasted text, so Enter has to be its own keystroke. */
+/** Files a running terminal under the group called `name` in its layer,
+ *  making the group if needed; an empty name takes it out of its group. */
+export async function fileTermInGroup(termId: string, name: string): Promise<{ term_id: string; group: string | null }> {
+  const { terms } = await client!.request<"list">({ type: "list" });
+  if (!terms.some((meta) => meta.id === termId)) throw new Error(`No running deck terminal ${termId}`);
+  const settings = getSettings();
+  const workspace = workspaceOf(termWorkspace(termId), settings.workspaces);
+  if (workspace !== settings.activeWorkspace) throw new Error(`Terminal ${termId} is in another workspace; groups can be set only in the active one`);
+  let next = settings;
+  let group: string | null = null;
+  if (name.trim()) {
+    const layer = termPlacement(termId).layer ?? settings.activeLayer;
+    const named = groupNamed(settings.groups, layer, name, () => `group-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
+    if (named.group.own) throw new Error(`"${named.group.name}" is the user's own group; file agent tabs under another name`);
+    next = updateSettings({ groups: named.groups });
+    group = named.group.id;
+  }
+  placeTerm(termId, { group });
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (next !== settings) window.webContents.send("settings:changed", next);
+    window.webContents.send("term:placed", termId, { group });
+  }
+  schedulePrune();
+  return { term_id: termId, group: group && name.trim() };
+}
+
 export function sendToTerm(id: string, text: string): void {
   client!.send({ type: "input", id, data: `\x1b[200~${text}\x1b[201~` });
   setTimeout(() => client!.send({ type: "input", id, data: "\r" }), 200);

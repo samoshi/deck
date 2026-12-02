@@ -95,7 +95,7 @@ interface TabStore {
   /** Opens a group in the active layer holding the given tabs and answers with
    *  its id. `parent` nests it inside another group, which is what a split of
    *  an already grouped tab does. */
-  createGroup: (termIds: string[], opts?: { parent?: string; name?: string }) => Promise<string>;
+  createGroup: (termIds: string[], opts?: { parent?: string; name?: string; own?: boolean }) => Promise<string>;
   /** Starts the terminal behind a paused tab, in its place in the list. */
   resumeTab: (termId: string) => Promise<void>;
   /** Lists a terminal opened elsewhere (a split) now, rather than when its created event lands. */
@@ -346,7 +346,7 @@ export function TabProvider({ children }: { children: ReactNode }) {
   // group has to be written before anything can be opened into it.
   const groups = settings?.groups;
   const activeLayerId = settings?.activeLayer;
-  const createGroup = useCallback(async (termIds: string[], opts: { parent?: string; name?: string } = {}) => {
+  const createGroup = useCallback(async (termIds: string[], opts: { parent?: string; name?: string; own?: boolean } = {}) => {
     const siblings = (groups ?? []).filter((group) => group.layer === activeLayerId);
     const group: TabGroup = {
       id: `group-${Date.now().toString(36)}`,
@@ -354,6 +354,8 @@ export function TabProvider({ children }: { children: ReactNode }) {
       parent: opts.parent,
       name: opts.name?.trim() || `Group ${siblings.length + 1}`,
       autoName: !opts.name?.trim(),
+      keep: Boolean(opts.name?.trim()) || undefined,
+      own: opts.own || undefined,
       color: layerColors[siblings.length % layerColors.length],
     };
     await window.deck.updateSettings({ groups: [...(groups ?? []), group] });

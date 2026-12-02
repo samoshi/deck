@@ -7,7 +7,7 @@ import { createIssue, getBoardCache, searchIssues } from "./board/board.js";
 import { boardProvider } from "./board/provider.js";
 import { attentionReasons, getPrInbox, prsAwaitingReview, refreshPrInbox, type InboxPr } from "./prInbox.js";
 import { listRepos } from "./providers.js";
-import { createTerm, sendToTerm } from "./pty.js";
+import { createTerm, fileTermInGroup, sendToTerm } from "./pty.js";
 import { getSettings } from "./settings.js";
 import { listSessions } from "./sessions.js";
 
@@ -91,13 +91,30 @@ const tools: Tool[] = [
       prompt: str("The opening instruction for the agent"),
       agent: { type: "string", enum: ["claude", "codex"], description: "Defaults to the user's default agent" },
       issue_key: str("Board issue key to link the session to"),
+      group: str("Tab group to file the new tab under, by name; made if missing"),
     }, ["prompt"]),
     run: async (args) => {
       const cwd = args.cwd ? String(args.cwd) : args.repo ? checkoutFor(String(args.repo)) : undefined;
       if (!cwd) throw new Error(`No local checkout found for ${String(args.repo ?? "(no repo given)")}; see list_repos`);
       const agent = (args.agent as Agent | undefined) ?? getSettings().defaultAgent;
       const meta = await createTerm({ cwd, agent, prompt: String(args.prompt), issueKey: args.issue_key ? String(args.issue_key) : undefined });
-      return { term_id: meta.id, cwd, agent };
+      if (!args.group) return { term_id: meta.id, cwd, agent };
+      const { group } = await fileTermInGroup(meta.id, String(args.group));
+      return { term_id: meta.id, cwd, agent, group };
+    },
+  },
+  {
+    name: "set_group",
+    description: "File an existing deck tab under a named tab group in the sidebar (made if missing), or take it out of its group with an empty name. Give term_id or session_id.",
+    inputSchema: schema({
+      term_id: str("Terminal id, as start_agent returns"),
+      session_id: str("Session id from list_sessions, when the terminal id is unknown"),
+      group: str("Group name; empty string ungroups"),
+    }, ["group"]),
+    run: async (args) => {
+      const termId = args.term_id ? String(args.term_id) : listSessions().find((s) => s.session_id === args.session_id)?.term_id;
+      if (!termId) throw new Error(args.session_id ? "That session is not running in a deck terminal" : "Give term_id or session_id");
+      return fileTermInGroup(termId, String(args.group ?? ""));
     },
   },
   {
