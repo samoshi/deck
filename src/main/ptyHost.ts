@@ -81,6 +81,27 @@ if (!socketPath) {
 }
 
 const terms = new Map<string, Term>();
+
+function describe(err: unknown): string {
+  return err instanceof Error ? (err.stack ?? err.message) : String(err);
+}
+
+/** stdout and stderr are pty-host.log; a timestamp says which start a line belongs to. */
+function logLine(line: string): void {
+  console.error(`${new Date().toISOString()} ${line}`);
+}
+
+function quietly(msg: { type: string; id: string }, act: () => void): void {
+  try {
+    act();
+  } catch (err) {
+    logLine(`${msg.type} on ${msg.id} failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+// Last resort: one bad pty must not end every terminal deck has open.
+process.on("uncaughtException", (err) => logLine(`uncaught: ${describe(err)}`));
+process.on("unhandledRejection", (err) => logLine(`unhandled rejection: ${describe(err)}`));
 const clients = new Set<net.Socket>();
 
 function send(socket: net.Socket, msg: HostMessage): void {
@@ -237,14 +258,17 @@ function handle(socket: net.Socket, msg: ClientMessage): void {
       send(socket, { type: "attached", req: msg.req, id: msg.id, buffer: term?.chunks.join("") ?? "", cols: term?.proc.cols ?? 0, rows: term?.proc.rows ?? 0 });
       return;
     }
+    // A pty can be gone a moment before its exit event lands, and on Windows
+    // node-pty throws for that ("Cannot resize a pty that has already
+    // exited"). Thrown here, it took the host down and every terminal with it.
     case "input":
-      terms.get(msg.id)?.proc.write(msg.data);
+      quietly(msg, () => terms.get(msg.id)?.proc.write(msg.data));
       return;
     case "resize":
-      if (msg.cols > 0 && msg.rows > 0) terms.get(msg.id)?.proc.resize(msg.cols, msg.rows);
+      if (msg.cols > 0 && msg.rows > 0) quietly(msg, () => terms.get(msg.id)?.proc.resize(msg.cols, msg.rows));
       return;
     case "kill":
-      terms.get(msg.id)?.proc.kill();
+      quietly(msg, () => terms.get(msg.id)?.proc.kill());
       return;
     case "workspace": {
       const term = terms.get(msg.id);
@@ -267,7 +291,12 @@ const server = net.createServer((socket) => {
     while ((nl = pending.indexOf("\n")) >= 0) {
       const line = pending.slice(0, nl);
       pending = pending.slice(nl + 1);
-      if (line) handle(socket, JSON.parse(line) as ClientMessage);
+      if (!line) continue;
+      try {
+        handle(socket, JSON.parse(line) as ClientMessage);
+      } catch (err) {
+        logLine(`dropped a message that failed: ${describe(err)}`);
+      }
     }
   });
   socket.on("error", () => {});
@@ -279,13 +308,14 @@ const server = net.createServer((socket) => {
 
 server.on("error", (err: NodeJS.ErrnoException) => {
   // Another host already owns the socket; let it serve.
-  console.error(`pty host failed to listen: ${err.code ?? err.message}`);
+  logLine(`pty host failed to listen: ${err.code ?? err.message}`);
   process.exit(1);
 });
 
 // A stale socket file is removed by the client before it spawns us, so a
 // live host owning the path surfaces as EADDRINUSE instead of being cut off.
-server.listen(socketPath, () => console.log(`pty host listening on ${socketPath}`));
+// On stdout: the PTY smoke test waits for this line there.
+server.listen(socketPath, () => console.log(`${new Date().toISOString()} pty host ${process.pid} listening on ${socketPath}`));
 
 // Spawned detached, so the client's death and its terminal closing never
 // reach us; a controlling-terminal hangup is the one stray signal to ignore.
