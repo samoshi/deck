@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ created: [] as unknown[], sent: [] as unknown[] }));
+const state = vi.hoisted(() => ({ created: [] as unknown[], sent: [] as unknown[], filed: [] as unknown[], announced: [] as unknown[], unpinged: [] as string[] }));
 vi.mock("../src/main/autofix.js", () => ({ checkoutFor: (repo: string) => (repo.endsWith("api") ? "/repos/api" : undefined), fixPrompt: () => "fix", runningFixes: () => [], startFix: vi.fn() }));
 vi.mock("../src/main/github.js", () => ({ prDetail: async () => null }));
 vi.mock("../src/main/indexer.js", () => ({ lastMessages: (id: string, limit: number) => [{ role: "assistant", text: `${id} ${limit}`, ts: 0 }] }));
@@ -11,12 +11,19 @@ vi.mock("../src/main/providers.js", () => ({ listRepos: () => [{ name: "api", pa
 vi.mock("../src/main/pty.js", () => ({
   createTerm: async (opts: unknown) => { state.created.push(opts); return { id: "t9" }; },
   sendToTerm: (id: string, text: string) => state.sent.push({ id, text }),
+  announcePing: (id: string, title: string, reason: string) => state.announced.push({ id, title, reason }),
+  fileTermInGroup: async (id: string, name: string) => { state.filed.push({ id, name }); return { term_id: id, group: name || null }; },
 }));
 vi.mock("../src/main/settings.js", async () => {
   const { defaultSettings } = await import("../src/shared/settings.js");
   return { getSettings: () => defaultSettings };
 });
 vi.mock("../src/main/sessions.js", () => ({
+  pingSession: (target: { sessionId?: string; termId?: string }, reason: string) => {
+    if (target.sessionId === "s2") throw new Error("That session is not running in a deck terminal");
+    return { session_id: target.sessionId ?? "s1", term_id: target.termId ?? "t1", name: "anva6-f6", title: "x", ping_reason: reason };
+  },
+  unpingTerm: (id: string) => { state.unpinged.push(id); return true; },
   listSessions: () => [
     { session_id: "s1", agent: "claude", cwd: "/repos/api", status: "needs_input", term_id: "t1" },
     { session_id: "s2", agent: "codex", cwd: "/repos/api", status: "idle", term_id: null },
@@ -55,6 +62,23 @@ describe("deck MCP server", () => {
     const missing = text(await call("start_agent", { repo: "nowhere", prompt: "x" }));
     expect(missing.isError).toBe(true);
     expect(missing.content[0].text).toContain("list_repos");
+  });
+  it("files tabs under a group at start or later", async () => {
+    const started = text(await call("start_agent", { repo: "acme/api", prompt: "x", group: "Manager" }));
+    expect(JSON.parse(started.content[0].text)).toMatchObject({ term_id: "t9", group: "Manager" });
+    expect(JSON.parse(text(await call("set_group", { session_id: "s1", group: "Manager" })).content[0].text)).toEqual({ term_id: "t1", group: "Manager" });
+    expect(text(await call("set_group", { term_id: "t4", group: "" })).isError).toBeUndefined();
+    expect(state.filed).toEqual([{ id: "t9", name: "Manager" }, { id: "t1", name: "Manager" }, { id: "t4", name: "" }]);
+    expect(text(await call("set_group", { session_id: "s2", group: "Manager" }))).toMatchObject({ isError: true });
+  });
+  it("pings a session with a notification and clears it", async () => {
+    expect(JSON.parse(text(await call("ping_session", { session_id: "s1", reason: "Go on the push?" })).content[0].text)).toEqual({ session_id: "s1", term_id: "t1", pinged: true });
+    expect(state.announced).toEqual([{ id: "t1", title: "anva6-f6", reason: "Go on the push?" }]);
+    expect(text(await call("ping_session", { session_id: "s1", reason: " " })).isError).toBe(true);
+    expect(text(await call("ping_session", { reason: "x" })).isError).toBe(true);
+    expect(text(await call("ping_session", { session_id: "s2", reason: "x" })).isError).toBe(true);
+    expect(JSON.parse(text(await call("unping_session", { session_id: "s1" })).content[0].text)).toEqual({ term_id: "t1", cleared: true });
+    expect(state.unpinged).toEqual(["t1"]);
   });
   it("reports unknown tools and searches the tracker", async () => {
     expect((await call("nope")).body).toMatchObject({ error: { code: -32602 } });

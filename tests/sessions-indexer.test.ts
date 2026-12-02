@@ -7,8 +7,8 @@ const state = vi.hoisted(() => ({ directory: "" }));
 vi.mock("electron", () => ({ app: { getPath: () => state.directory } }));
 state.directory = fs.mkdtempSync(path.join(os.tmpdir(), "deck-test-"));
 const { openDb, kvGet } = await import("../src/main/db.js");
-const { applyHook, listSessions, linkTermToIssue, linkTermToWorkspace, moveTermSessions, registerAgentTerm, requestReview, endTermSessions, updateForegroundSession } = await import("../src/main/sessions.js");
-const { indexFile, searchConversations, sessionMessages } = await import("../src/main/indexer.js");
+const { applyHook, listSessions, linkTermToIssue, linkTermToWorkspace, moveTermSessions, pingSession, registerAgentTerm, requestReview, unpingTerm, endTermSessions, updateForegroundSession } = await import("../src/main/sessions.js");
+const { indexFile, searchConversations, sessionMessages, transcriptName } = await import("../src/main/indexer.js");
 
 beforeEach(() => {
   openDb().exec("DELETE FROM agent_sessions; DELETE FROM conv_messages; DELETE FROM conv_sessions; DELETE FROM indexed_files; INSERT INTO conv_fts(conv_fts) VALUES ('rebuild');");
@@ -136,6 +136,27 @@ describe("conversation indexing", () => {
     fs.appendFileSync(file, "{broken}\n");
     await indexFile(file, "codex");
     expect(sessionMessages("codex:partial")[0].text).toBe("café incremental");
+  });
+  it("names a session from /rename, over the name Claude derives", async () => {
+    applyHook({ session_id: "named", hook_event_name: "SessionStart" }, "term-n");
+    const file = path.join(state.directory, "named.jsonl");
+    const line = (row: object) => JSON.stringify({ ...row, sessionId: "named" }) + "\n";
+    fs.writeFileSync(file, line({ type: "agent-name", agentName: "derived" }) + line({ type: "custom-title", customTitle: "anva6-f6" }) + line({ type: "agent-name", agentName: "later" }));
+    await indexFile(file, "claude");
+    expect(listSessions()[0].name).toBe("anva6-f6");
+    fs.appendFileSync(file, line({ type: "agent-name", agentName: "even later" }));
+    await indexFile(file, "claude");
+    expect(listSessions()[0].name).toBe("anva6-f6");
+    expect(transcriptName(line({ type: "agent-name", agentName: "only" }))).toEqual({ text: "only", rank: 1 });
+  });
+  it("pings a running session until it is cleared", () => {
+    applyHook({ session_id: "p", hook_event_name: "Stop" }, "term-p");
+    expect(pingSession({ sessionId: "p" }, "Approve the push")).toMatchObject({ term_id: "term-p", ping_reason: "Approve the push" });
+    expect(listSessions()[0]).toMatchObject({ ping_reason: "Approve the push" });
+    expect(unpingTerm("term-p")).toBe(true);
+    expect(unpingTerm("term-p")).toBe(false);
+    expect(listSessions()[0]).toMatchObject({ ping_reason: null, pinged_at: null });
+    expect(() => pingSession({ termId: "nowhere" }, "x")).toThrow(/not running/);
   });
   it("preserves Claude history and excludes Codex subagents", async () => {
     const file = path.join(state.directory, "claude-session.jsonl");

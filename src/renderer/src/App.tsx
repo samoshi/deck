@@ -59,7 +59,7 @@ function Shell() {
   const pageRef = useRef<HTMLDivElement>(null);
   useEffect(() => { pageRef.current?.getAnimations().forEach((animation) => { animation.cancel(); animation.play(); }); }, [view]);
   const [preview, setPreview] = useState<{ sessionId: string; query: string }>();
-  const { tabs, focusTab, newTab, requestCloseTab, reopenTab, activeId, moveTabToLayer, goBack: tabBack, goForward: tabForward } = useTabs();
+  const { tabs, allTabs, focusTab, newTab, requestCloseTab, reopenTab, activeId, moveTabToLayer, goBack: tabBack, goForward: tabForward } = useTabs();
   const settings = useSettings();
   const keybinds = resolveKeybinds(settings?.keybinds);
   // First run sets the summon hotkey up before the workbench is usable.
@@ -128,6 +128,11 @@ function Shell() {
 
   // Opening a tab from anywhere lands back in the terminal.
   useEffect(() => onOpenTerminalTab(() => setView("terminal")), [setView]);
+  useEffect(() => window.deck.term.onFocus((termId) => {
+    if (!allTabs.some((tab) => tab.termId === termId)) return;
+    focusTab(termId);
+    setView("terminal");
+  }), [allTabs, focusTab, setView]);
 
   const openPreview = useCallback((sessionId: string, query: string) => {
     setPreview({ sessionId, query });
