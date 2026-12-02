@@ -16,6 +16,7 @@ import { groupNamed, pruneGroups, workspaceOf, type RememberedTab } from "../sha
 import { LegacyAgentDetector } from "./legacyAgentDetection.js";
 import { shellArgs, userShell } from "./userShell.js";
 import { isWindows } from "../shared/platform.js";
+import { isTerminalReport } from "../shared/terminalReports.js";
 
 /** The tab set each renderer shows. Every window keeps its own terminals, so
  *  each one gets its own set; the summon panel is the exception, sharing the
@@ -29,6 +30,11 @@ export function windowSetOf(contents: WebContents): string {
   const set = windowSets.get(contents) ?? "main";
   return set === "panel" && getSettings().windowMode !== "panel-own-tabs" ? "main" : set;
 }
+
+function windowFocused(contents: WebContents): boolean {
+  return BrowserWindow.fromWebContents(contents)?.isFocused() ?? false;
+}
+
 /** Terminals belong to the workspace they were opened in or moved to, and to
  *  the tab set of the window that opened them. Main's own record of the
  *  workspace wins over the host's: a host surviving a dev restart may predate
@@ -365,11 +371,15 @@ export async function startPtyHost(): Promise<void> {
     return terms.filter((meta) => visibleTo(event.sender, meta)).map(placed);
   });
   ipcMain.handle("term:attach", (event, id: string) => client!.attach(id, event.sender));
-  ipcMain.on("term:input", (_e, id: string, data: string) => {
-    unpingTerm(id);
+  // A ping clears only once the user can have seen it: in a focused window,
+  // and for input, only real typing, not the terminal's own replies.
+  ipcMain.on("term:input", (event, id: string, data: string) => {
+    if (windowFocused(event.sender) && !isTerminalReport(data)) unpingTerm(id);
     client!.send({ type: "input", id, data });
   });
-  ipcMain.on("term:unping", (_e, id: string) => unpingTerm(id));
+  ipcMain.on("term:unping", (event, id: string) => {
+    if (windowFocused(event.sender)) unpingTerm(id);
+  });
   ipcMain.on("term:resize", (_e, id: string, cols: number, rows: number) =>
     client!.send({ type: "resize", id, cols, rows }),
   );

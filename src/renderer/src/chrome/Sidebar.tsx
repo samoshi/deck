@@ -456,12 +456,16 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
   const activeId = useTabs().activeId;
   const activePinged = Boolean(activeId && byTerm.get(activeId)?.ping_reason);
   const lastActive = useRef(activeId);
-  // A ping clears when the user moves to its tab, not when it lands on the
-  // tab already open: they may have walked away from that one.
+  // A ping clears when the user moves to its tab, or comes back to the window
+  // with it open; not when it lands on the tab already open, as they may have
+  // walked away from that one. Main ignores either while the window is unfocused.
   useEffect(() => {
     if (activeId !== lastActive.current && activeId && activePinged) window.deck.sessions.unping(activeId);
     lastActive.current = activeId;
   }, [activeId, activePinged]);
+  useEffect(() => window.deck.window.onFocused(() => {
+    if (activeId && activePinged) window.deck.sessions.unping(activeId);
+  }), [activeId, activePinged]);
   const openTab = (termId: string) => { focusTab(termId); onView("terminal"); };
   const [compact, setCompact] = useState(() => { try { return localStorage.getItem("deck.sidebar.compact") === "1"; } catch { return false; } });
   const toggleCompact = () => setCompact((on) => { try { localStorage.setItem("deck.sidebar.compact", on ? "0" : "1"); } catch { /* per-viewer only */ } return !on; });
