@@ -26,6 +26,7 @@ import {
   dialog,
   globalShortcut,
   ipcMain,
+  Menu,
   nativeImage,
   screen,
   Tray,
@@ -368,6 +369,16 @@ function createTray(): void {
   tray = new Tray(trayImage());
   tray.setToolTip("Deck");
   tray.on("click", () => toggleWindow("manual"));
+  // Off macOS there is no menu bar and closing the window only hides it, so
+  // the tray's menu is the one way to quit Deck short of killing it; a kill
+  // skips will-quit, which leaves the pty host and its shells running.
+  if (!isMac) {
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: "Show Deck", click: () => showWindow(roleFor("manual")) },
+      { type: "separator" },
+      { label: "Quit Deck", click: () => app.quit() },
+    ]));
+  }
 }
 
 app.whenReady().then(async () => {
