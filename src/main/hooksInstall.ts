@@ -135,13 +135,31 @@ If a picture or a list would help, make it, and make it look good.
 
 export const SKILLS: Record<string, string> = { "deck-review": SKILL, "deck-canvas": CANVAS_SKILL };
 
+/** A skill folder that is a link (the user keeps their own copy in a repo of
+ *  their own) is theirs, and deck does not write through it. Windows cannot
+ *  even stat a Linux link over \\wsl.localhost (EISDIR), so a folder deck
+ *  cannot look at counts as theirs too. */
+function ownedByUser(dir: string): boolean {
+  try {
+    return fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+  } catch {
+    return true;
+  }
+}
+
 function installSkills(agent: Agent): void {
   for (const [name, text] of Object.entries(SKILLS)) {
     const dir = path.join(agentHome(agent), "skills", name);
     const file = path.join(dir, "SKILL.md");
-    if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === text) continue;
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, text);
+    try {
+      if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === text) continue;
+      if (ownedByUser(dir)) continue;
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, text);
+    } catch (err) {
+      // A skill is a nicety; the hooks are what deck needs, so they go on.
+      console.error(`deck: skipped the ${name} skill`, err);
+    }
   }
 }
 

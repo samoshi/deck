@@ -24,14 +24,25 @@ export interface AgentLaunch {
   agent?: Agent;
   sessionId?: string;
   prompt?: string;
+  /** Starts a new Claude conversation under this id rather than one Claude
+   *  names, so deck knows what the tab holds without waiting for a hook. */
+  newSessionId?: string;
 }
 
-export function agentCommand({ agent = "claude", sessionId, prompt }: AgentLaunch): string {
+export function agentCommand({ agent = "claude", sessionId, newSessionId, prompt }: AgentLaunch): string {
   const parts: string[] = [agent];
   if (sessionId) {
     const id = agent === "codex" ? sessionId.replace(/^codex:/, "") : sessionId;
     parts.push(agent === "codex" ? "resume" : "--resume", shellQuote(id));
+  } else if (newSessionId && agent === "claude") {
+    parts.push("--session-id", shellQuote(newSessionId));
   }
   if (prompt) parts.push("--", shellQuote(prompt));
   return parts.join(" ");
+}
+
+/** The Claude conversation a tab's command names, whether it resumes one or
+ *  starts one under a chosen id. */
+export function commandSessionId(command: string | undefined): string | undefined {
+  return /\s--(?:resume|session-id)[ =]['"]?([^\s'"]+)/.exec(command ?? "")?.[1];
 }

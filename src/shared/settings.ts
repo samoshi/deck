@@ -273,6 +273,8 @@ export function workspaceOf(stamp: string | null | undefined, workspaces: Pick<W
 export interface RememberedTab {
   /** The terminal's id at the time, kept as a stable key for the paused row. */
   id: string;
+  /** Window tab set; older snapshots belong to the main window. */
+  windowSet?: string;
   layer: string;
   group?: string;
   cwd?: string;

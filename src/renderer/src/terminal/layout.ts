@@ -119,6 +119,17 @@ export function removePane(layout: PaneLayout, termId: string): PaneLayout | und
   return first && second ? { ...layout, first, second } : first ?? second;
 }
 
+/** The pane that grows into a closed pane's space: the leaf of its sibling
+ *  that sat against it. Closing the left of a pair lands on the right one,
+ *  closing the right lands on the left, and deeper in a tree it is the
+ *  nearest neighbour, never a tab outside the split. */
+export function paneAfterClose(layout: PaneLayout, termId: string): string | undefined {
+  if ("termId" in layout) return undefined;
+  if ("termId" in layout.first && layout.first.termId === termId) return paneIds(layout.second)[0];
+  if ("termId" in layout.second && layout.second.termId === termId) return paneIds(layout.first).at(-1);
+  return paneAfterClose(layout.first, termId) ?? paneAfterClose(layout.second, termId);
+}
+
 /** The layouts a tab list should have: panes whose terminal is gone are
  *  dropped, and a tab no layout holds yet gets a pane of its own. Callers pass
  *  the WHOLE workspace, not one layer: a layout you switched away from is

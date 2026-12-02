@@ -1,4 +1,5 @@
 import { terminalEnv } from "./ptyEnv.js";
+import { agentLaunch } from "./claudeSessions.js";
 import { agentCommand, sessionAgent, sessionKey, type AgentLaunch } from "../shared/agents.js";
 import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
 import { spawn } from "node:child_process";
@@ -89,8 +90,13 @@ export interface TermCreateOptions extends AgentLaunch {
 
 function spawnRequest(opts: TermCreateOptions): SpawnRequest {
   const agent = opts.agent ?? (opts.sessionId ? sessionAgent(opts.sessionId) : opts.prompt ? getSettings().defaultAgent : undefined);
-  const sessionId = opts.sessionId && agent ? sessionKey(agent, opts.sessionId) : opts.sessionId;
-  const command = agent ? agentCommand({ agent, sessionId, prompt: opts.prompt }) : opts.command;
+  const requested = opts.sessionId && agent ? sessionKey(agent, opts.sessionId) : opts.sessionId;
+  const launch = agent ? agentLaunch(agent, requested) : { sessionId: requested };
+  // Only a resumed conversation is known to deck as a session up front; a
+  // new one stays a placeholder until its first hook, and the tab reads its
+  // id from the command (see the renderer's store).
+  const sessionId = launch.sessionId;
+  const command = agent ? agentCommand({ agent, ...launch, prompt: opts.prompt }) : opts.command;
   const cwd = startCwd(opts.cwd);
   return {
     // The tab drops back to the prompt when the command exits. In WSL the
@@ -261,13 +267,14 @@ class PtyHostClient {
       return;
     }
     if (msg.type === "exit") {
+      const explicitlyClosed = closedByUser.delete(msg.id);
       endTermSessions(msg.id);
       this.owners.delete(msg.id);
       for (const cb of exitListeners) cb(msg.id);
       recordClose(msg.id);
       schedulePrune();
       // Every window lists the tab, not only the ones that displayed it.
-      for (const window of BrowserWindow.getAllWindows()) window.webContents.send("term:exit", msg.id, msg.code);
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.send("term:exit", msg.id, msg.code, explicitlyClosed);
       return;
     }
     const owners = this.owners.get(msg.id);
@@ -309,7 +316,11 @@ async function prune(): Promise<void> {
   for (const { id, group } of moves) if (liveIds.has(id)) placeTerm(id, { group });
   const pausedMoves = new Map(moves.map(({ id, group }) => [id, group ?? undefined]));
   if (paused.some((tab) => pausedMoves.has(tab.id))) {
-    rememberTabs(settings.activeWorkspace, remembered.map((tab) => pausedMoves.has(tab.id) ? { ...tab, group: pausedMoves.get(tab.id) } : tab));
+    // Each window's tabs are remembered apart, so each is written back apart.
+    for (const windowSet of new Set(remembered.map((tab) => tab.windowSet ?? "main"))) {
+      const tabs = remembered.filter((tab) => (tab.windowSet ?? "main") === windowSet);
+      rememberTabs(settings.activeWorkspace, tabs.map((tab) => pausedMoves.has(tab.id) ? { ...tab, group: pausedMoves.get(tab.id) } : tab), windowSet);
+    }
   }
   const next = updateSettings({ groups });
   for (const window of BrowserWindow.getAllWindows()) {
@@ -319,6 +330,7 @@ async function prune(): Promise<void> {
 }
 let stopLegacyDetection: (() => void) | undefined;
 const exitListeners = new Set<(id: string) => void>();
+const closedByUser = new Set<string>();
 
 function startLegacyDetection(host: PtyHostClient): () => void {
   const detector = new LegacyAgentDetector();
@@ -373,6 +385,7 @@ export async function startPtyHost(): Promise<void> {
     client!.send({ type: "resize", id, cols, rows }),
   );
   ipcMain.on("term:kill", (_e, id: string) => {
+    closedByUser.add(id);
     endTermSessions(id);
     client!.send({ type: "kill", id });
     recordClose(id);
@@ -393,10 +406,12 @@ export async function startPtyHost(): Promise<void> {
   });
   // Terminals die with a full quit, so the window also writes down what its
   // tabs were; that is what the next start brings back, paused.
-  ipcMain.handle("term:remembered", () => rememberedTabs()[getSettings().activeWorkspace] ?? []);
-  ipcMain.on("term:remember", (_e, tabs: RememberedTab[]) => {
-    rememberTabs(getSettings().activeWorkspace, tabs);
-    noteTabs(getSettings().activeWorkspace, tabs);
+  ipcMain.handle("term:remembered", (event, workspace = getSettings().activeWorkspace) =>
+    (rememberedTabs()[workspace] ?? []).filter((tab) => (tab.windowSet ?? "main") === windowSetOf(event.sender)));
+  ipcMain.on("term:remember", (event, tabs: RememberedTab[], workspace: string) => {
+    if (!getSettings().workspaces.some((item) => item.id === workspace)) return;
+    rememberTabs(workspace, tabs, windowSetOf(event.sender));
+    noteTabs(workspace, tabs);
     schedulePrune();
   });
 }
