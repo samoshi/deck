@@ -1,7 +1,7 @@
 import { terminalEnv } from "./ptyEnv.js";
 import { agentLaunch } from "./claudeSessions.js";
 import { agentCommand, sessionAgent, sessionKey, type AgentLaunch } from "../shared/agents.js";
-import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
+import { app, BrowserWindow, ipcMain, Notification, type WebContents } from "electron";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -11,10 +11,10 @@ import path from "node:path";
 import { expandHome, forwardToWsl, homeDir, viaWsl, terminalProcess } from "./platform.js";
 import { SERVER_PORT } from "./port.js";
 import type { ClientMessage, HostMessage, SpawnRequest, TermMeta as HostTermMeta } from "./ptyHost.js";
-import { clearTermLinks, linkTermToIssue, linkTermToWorkspace, moveTermSessions, placeTerm, registerAgentTerm, endTermSessions, rememberTabs, rememberedTabs, termPlacement, termWorkspace, updateForegroundSession } from "./sessions.js";
+import { clearTermLinks, linkTermToIssue, linkTermToWorkspace, moveTermSessions, placeTerm, registerAgentTerm, endTermSessions, unpingTerm, rememberTabs, rememberedTabs, termPlacement, termWorkspace, updateForegroundSession } from "./sessions.js";
 import { getSettings, updateSettings } from "./settings.js";
 import { closeMissing, noteTabs, recordClose, recordOpen } from "./history.js";
-import { pruneGroups, workspaceOf, type RememberedTab } from "../shared/settings.js";
+import { groupNamed, pruneGroups, workspaceOf, type RememberedTab } from "../shared/settings.js";
 import { LegacyAgentDetector } from "./legacyAgentDetection.js";
 import { shellArgs, userShell } from "./userShell.js";
 import { isWindows } from "../shared/platform.js";
@@ -380,7 +380,11 @@ export async function startPtyHost(): Promise<void> {
     return terms.filter((meta) => visibleTo(event.sender, meta)).map(placed);
   });
   ipcMain.handle("term:attach", (event, id: string) => client!.attach(id, event.sender));
-  ipcMain.on("term:input", (_e, id: string, data: string) => client!.send({ type: "input", id, data }));
+  ipcMain.on("term:input", (_e, id: string, data: string) => {
+    unpingTerm(id);
+    client!.send({ type: "input", id, data });
+  });
+  ipcMain.on("term:unping", (_e, id: string) => unpingTerm(id));
   ipcMain.on("term:resize", (_e, id: string, cols: number, rows: number) =>
     client!.send({ type: "resize", id, cols, rows }),
   );
@@ -439,6 +443,55 @@ export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta
 
 /** Types into a terminal as one bracketed paste, then submits; agents fold a
  *  trailing newline into pasted text, so Enter has to be its own keystroke. */
+// Held until clicked or closed: macOS drops the click of a notification
+// that has been garbage collected.
+const pingNotices = new Set<Notification>();
+
+/** Tells the user, outside deck, that a tab needs them; clicking it brings
+ *  deck forward on that tab. */
+export function announcePing(termId: string, title: string, reason: string): void {
+  if (!Notification.isSupported()) return;
+  const notice = new Notification({ title: `${title} needs you`, body: reason });
+  pingNotices.add(notice);
+  notice.on("close", () => pingNotices.delete(notice));
+  notice.on("click", () => {
+    pingNotices.delete(notice);
+    const window = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+    if (!window) return;
+    window.show();
+    window.focus();
+    app.focus({ steal: true });
+    window.webContents.send("term:focus", termId);
+  });
+  notice.show();
+}
+
+/** Files a running terminal under the group called `name` in its layer,
+ *  making the group if needed; an empty name takes it out of its group. */
+export async function fileTermInGroup(termId: string, name: string): Promise<{ term_id: string; group: string | null }> {
+  const { terms } = await client!.request<"list">({ type: "list" });
+  if (!terms.some((meta) => meta.id === termId)) throw new Error(`No running deck terminal ${termId}`);
+  const settings = getSettings();
+  const workspace = workspaceOf(termWorkspace(termId), settings.workspaces);
+  if (workspace !== settings.activeWorkspace) throw new Error(`Terminal ${termId} is in another workspace; groups can be set only in the active one`);
+  let next = settings;
+  let group: string | null = null;
+  if (name.trim()) {
+    const layer = termPlacement(termId).layer ?? settings.activeLayer;
+    const named = groupNamed(settings.groups, layer, name, () => `group-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
+    if (named.group.own) throw new Error(`"${named.group.name}" is the user's own group; file agent tabs under another name`);
+    next = updateSettings({ groups: named.groups });
+    group = named.group.id;
+  }
+  placeTerm(termId, { group });
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (next !== settings) window.webContents.send("settings:changed", next);
+    window.webContents.send("term:placed", termId, { group });
+  }
+  schedulePrune();
+  return { term_id: termId, group: group && name.trim() };
+}
+
 export function sendToTerm(id: string, text: string): void {
   client!.send({ type: "input", id, data: `\x1b[200~${text}\x1b[201~` });
   setTimeout(() => client!.send({ type: "input", id, data: "\r" }), 200);

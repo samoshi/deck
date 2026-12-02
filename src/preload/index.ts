@@ -166,6 +166,10 @@ const api = {
     remove: (worktree: string, deleteBranch = false): Promise<RemoveResult> =>
       ipcRenderer.invoke("worktrees:remove", worktree, deleteBranch),
   },
+  app: {
+    /** Tells main this window's UI came up, which is what keeps a live build (liveReload.ts). */
+    ready: (): void => ipcRenderer.send("app:ready"),
+  },
   titles: {
     /** The short and longer names for `text`; undefined until a model has named it. */
     get: (key: string, text: string): Promise<ShortTitle | undefined> => ipcRenderer.invoke("titles:get", key, text),
@@ -188,6 +192,8 @@ const api = {
   sessions: {
     list: (): Promise<AgentSession[]> => ipcRenderer.invoke("sessions:list"),
     remove: (id: string): Promise<void> => ipcRenderer.invoke("sessions:remove", id),
+    /** Clears a coordinator's ping on the tab, now the user has seen it. */
+    unping: (termId: string): void => ipcRenderer.send("term:unping", termId),
     /** Pull requests the session opened, with their state on GitHub; `fresh` asks GitHub again. */
     pullRequests: (id: string, fresh = false): Promise<IssuePr[]> => ipcRenderer.invoke("sessions:pullRequests", id, fresh),
     onChanged: (cb: (sessions: AgentSession[]) => void): (() => void) => {
@@ -297,6 +303,12 @@ const api = {
     moveToWorkspace: (id: string, workspace: string): void => ipcRenderer.send("term:workspace", id, workspace),
     /** Moves a terminal between layers and groups. A group of null ungroups it. */
     place: (id: string, placement: { layer?: string; group?: string | null }): void => ipcRenderer.send("term:place", id, placement),
+    /** Main asks for a tab to be brought forward (a ping notification was clicked). */
+    onFocus: (cb: (id: string) => void): (() => void) => {
+      const listener = (_e: unknown, id: string) => cb(id);
+      ipcRenderer.on("term:focus", listener);
+      return () => ipcRenderer.removeListener("term:focus", listener);
+    },
     /** Main regrouped a tab on its own, when the group it was in dissolved. */
     onPlaced: (cb: (id: string, placement: { group: string | null }) => void): (() => void) => {
       const listener = (_e: unknown, id: string, placement: { group: string | null }) => cb(id, placement);

@@ -7,7 +7,7 @@ vi.mock("../src/main/db.js", () => ({
 }));
 
 const { getSettings, updateSettings } = await import("../src/main/settings.js");
-const { flattenGroups, layerOf, pruneGroups, splitPlacement } = await import("../src/shared/settings.js");
+const { flattenGroups, groupNamed, layerOf, pruneGroups, splitPlacement } = await import("../src/shared/settings.js");
 
 describe("layer migration", () => {
   it("gives a workspace saved before layers the one default layer", () => {
@@ -172,6 +172,26 @@ describe("groups that run out of tabs", () => {
 
   it("dissolves a group down to one tab and ungroups that tab", () => {
     expect(pruneGroups([repos], [{ id: "a", group: "repos" }, { id: "b" }])).toEqual({ groups: [], moves: [{ id: "a", group: null }] });
+  });
+
+  it("keeps a kept group down to one tab and drops it only when empty", () => {
+    const manager = { id: "m", layer: "main", name: "Manager", keep: true };
+    expect(pruneGroups([manager], [{ id: "a", group: "m" }])).toEqual({ groups: [manager], moves: [] });
+    expect(pruneGroups([manager], [{ id: "a" }])).toEqual({ groups: [], moves: [] });
+  });
+
+  it("never prunes the user's own group, even empty", () => {
+    const mine = { id: "me", layer: "main", name: "Mine", keep: true, own: true };
+    expect(pruneGroups([mine], [{ id: "a" }])).toEqual({ groups: [mine], moves: [] });
+  });
+
+  it("finds a group by name in its layer, ignoring case, or makes a kept one", () => {
+    const work = { id: "w", layer: "main", name: "Manager" };
+    const other = { id: "o", layer: "side", name: "Manager", keep: true };
+    expect(groupNamed([work, other], "main", " manager ", () => "new").group).toEqual({ ...work, keep: true });
+    const made = groupNamed([work], "side", "Manager", () => "new");
+    expect(made.group).toEqual({ id: "new", layer: "side", name: "Manager", keep: true });
+    expect(made.groups).toEqual([work, made.group]);
   });
 
   it("drops a group with no tabs left", () => {

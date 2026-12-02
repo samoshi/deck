@@ -96,7 +96,7 @@ interface TabStore {
   /** Opens a group in the active layer holding the given tabs and answers with
    *  its id. `parent` nests it inside another group, which is what a split of
    *  an already grouped tab does. */
-  createGroup: (termIds: string[], opts?: { parent?: string; name?: string }) => Promise<string>;
+  createGroup: (termIds: string[], opts?: { parent?: string; name?: string; own?: boolean }) => Promise<string>;
   /** Starts the terminal behind a paused tab, in its place in the list. */
   resumeTab: (termId: string) => Promise<void>;
   /** Lists a terminal opened elsewhere (a split) now, rather than when its created event lands. */
@@ -154,6 +154,19 @@ export function TabProvider({ children }: { children: ReactNode }) {
   activeGroup.current = tabs.find((tab) => tab.termId === activeId)?.groupId;
   const resuming = useRef(new Set<string>());
   const closed = useRef<TermTab[]>([]);
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+
+  // A new tab opens right after the one in view, not at the end of the strip,
+  // and the order is saved so a reload keeps it there.
+  const insertTab = useCallback((tabs: TermTab[], tab: TermTab) => {
+    if (tabs.some((t) => t.termId === tab.termId)) return tabs;
+    const i = tabs.findIndex((t) => t.termId === activeIdRef.current);
+    const next = [...tabs];
+    next.splice(i < 0 ? next.length : i + 1, 0, tab);
+    localStorage.setItem("deck.tab.order", JSON.stringify(next.map((t) => t.termId)));
+    return next;
+  }, []);
 
   // Terminals live in the pty host, so a reload (or a restarted main
   // process) finds the previous tabs still running. The list is re-read when
@@ -174,6 +187,7 @@ export function TabProvider({ children }: { children: ReactNode }) {
       setTabs(restoredTabs(live, remembered));
       setActiveId((active) => terms.some((term) => term.id === active) ? active : live.at(-1)?.termId);
       setLoadedScope(scope);
+      window.deck.app.ready();
     });
     return () => { cancelled = true; };
   }, [windowMode, workspace, scope]);
@@ -210,16 +224,16 @@ export function TabProvider({ children }: { children: ReactNode }) {
         if (live) { setActiveId(live.termId); return; }
       }
       const meta = await window.deck.term.create(create);
-      setTabs((tabs) => tabs.some((tab) => tab.termId === meta.id) ? tabs : [...tabs, toTab(meta)]);
+      setTabs((tabs) => insertTab(tabs, toTab(meta)));
       setActiveId(meta.id);
     } finally {
       if (sessionId) resuming.current.delete(sessionId);
     }
-  }, []);
+  }, [insertTab]);
 
   const addCreated = useCallback((meta: TermMeta) => {
-    setTabs((tabs) => tabs.some((tab) => tab.termId === meta.id) ? tabs : [...tabs, toTab(meta)]);
-  }, []);
+    setTabs((tabs) => insertTab(tabs, toTab(meta)));
+  }, [insertTab]);
   useEffect(() => window.deck.term.onCreated(addCreated), [addCreated]);
 
   // Starts the terminal a paused tab stands for, in its own place in the list.
@@ -349,7 +363,7 @@ export function TabProvider({ children }: { children: ReactNode }) {
   // group has to be written before anything can be opened into it.
   const groups = settings?.groups;
   const activeLayerId = settings?.activeLayer;
-  const createGroup = useCallback(async (termIds: string[], opts: { parent?: string; name?: string } = {}) => {
+  const createGroup = useCallback(async (termIds: string[], opts: { parent?: string; name?: string; own?: boolean } = {}) => {
     const siblings = (groups ?? []).filter((group) => group.layer === activeLayerId);
     const group: TabGroup = {
       id: `group-${Date.now().toString(36)}`,
@@ -357,6 +371,8 @@ export function TabProvider({ children }: { children: ReactNode }) {
       parent: opts.parent,
       name: opts.name?.trim() || `Group ${siblings.length + 1}`,
       autoName: !opts.name?.trim(),
+      keep: Boolean(opts.name?.trim()) || undefined,
+      own: opts.own || undefined,
       color: layerColors[siblings.length % layerColors.length],
     };
     await window.deck.updateSettings({ groups: [...(groups ?? []), group] });

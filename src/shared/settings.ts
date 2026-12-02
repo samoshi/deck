@@ -168,6 +168,12 @@ export interface TabGroup {
   autoName?: boolean;
   color?: string;
   collapsed?: boolean;
+  /** Filed by name (a coordinator agent or the user), so it holds even one
+   *  tab and goes only when it has none. */
+  keep?: boolean;
+  /** The user's own group: drawn first in its layer, never pruned, and never
+   *  filed into by an agent. */
+  own?: boolean;
 }
 
 /** Colours a layer or group can be tinted with, as theme tokens so every
@@ -193,10 +199,20 @@ export function flattenGroups(groups: TabGroup[]): TabGroup[] {
   });
 }
 
+/** The top-level group of `layer` called `name`, ignoring case, or a new kept
+ *  one when there is none. `groups` comes back with the new group appended. */
+export function groupNamed(groups: TabGroup[], layer: string, name: string, newId: () => string): { groups: TabGroup[]; group: TabGroup } {
+  const wanted = name.trim().toLowerCase();
+  const found = groups.find((group) => group.layer === layer && !group.parent && group.name.toLowerCase() === wanted);
+  if (found) return { groups: found.keep ? groups : groups.map((group) => group === found ? { ...group, keep: true } : group), group: { ...found, keep: true } };
+  const group: TabGroup = { id: newId(), layer, name: name.trim(), keep: true };
+  return { groups: [...groups, group], group };
+}
+
 /** A group holds at least two things, tabs or subgroups. One left with a
  *  single tab hands it up to the parent group (or out of grouping), one left
  *  holding a single subgroup lets that subgroup take its place, and an empty
- *  one goes. Repeats until stable, since dissolving a subgroup can leave its
+ *  one goes; a kept group goes only when empty. Repeats until stable, since dissolving a subgroup can leave its
  *  parent down to one. `members` is every tab of the workspace, running or
  *  paused, by the group it sits in. */
 export function pruneGroups(groups: TabGroup[], members: { id: string; group?: string }[]): { groups: TabGroup[]; moves: { id: string; group: string | null }[] } {
@@ -206,9 +222,10 @@ export function pruneGroups(groups: TabGroup[], members: { id: string; group?: s
   for (let changed = true; changed;) {
     changed = false;
     for (const group of kept) {
+      if (group.own) continue;
       const tabs = [...placed].filter(([, at]) => at === group.id).map(([id]) => id);
       const children = kept.filter((other) => other.parent === group.id);
-      if (tabs.length + children.length > 1) continue;
+      if (tabs.length + children.length > (group.keep ? 0 : 1)) continue;
       for (const id of tabs) { placed.set(id, group.parent); moves.set(id, group.parent ?? null); }
       kept = kept.filter((other) => other.id !== group.id).map((other) => other.parent === group.id ? { ...other, parent: group.parent } : other);
       changed = true;
@@ -336,6 +353,8 @@ export interface DeckSettings extends WorkspaceSettings {
   customButtons: CustomButton[];
   /** Whether first-run setup has been through. Until then deck opens on it. */
   onboarded: boolean;
+  /** A deck checkout that ⌘⇧R builds and runs in place of the installed code. */
+  liveSource: string;
   terminalAppearance: TerminalAppearanceSettings;
   experiments: ExperimentSettings;
 }
@@ -397,6 +416,7 @@ export const defaultSettings: DeckSettings = {
   showTips: true,
   customButtons: [],
   onboarded: false,
+  liveSource: "",
   terminalAppearance: {
     fontFamily: "",
     fontSize: 13,

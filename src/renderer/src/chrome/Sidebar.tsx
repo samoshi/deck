@@ -24,8 +24,10 @@ import type { View } from "../App.js";
 
 /** `indent` is how deep the row sits: 0 ungrouped, 1 in a group, 2 in the
  *  subgroup a split makes. */
-function SessionRow({ tab, session, topic, index, indent = 0, group, onGroupWith, onPlace, onDrag, onOpen }: {
+function SessionRow({ tab, session, topic, index, indent = 0, group, compact, onGroupWith, onPlace, onDrag, onOpen }: {
   tab: TermTab; session?: AgentSession; index: number; indent?: number;
+  /** One line per row instead of a card, for layers full of agents. */
+  compact?: boolean;
   /** What the tab is named from, kept for a paused tab whose session has ended. */
   topic?: string;
   /** The group the row sits in, which is also where a tab dropped beside it lands. */
@@ -35,13 +37,15 @@ function SessionRow({ tab, session, topic, index, indent = 0, group, onGroupWith
   onDrag: (dragging: TermTab | undefined) => void;
   onOpen: () => void;
 }) {
-  const { tabs, activeId, requestCloseTab, renameTab, moveTabToWorkspace, moveTabToLayer, setTabGroup } = useTabs();
+  const { tabs, activeId, requestCloseTab, renameTab, moveTabToWorkspace, moveTabToLayer, setTabGroup, createGroup } = useTabs();
+  const [newGroup, setNewGroup] = useState<string>();
   const groupColor = group?.color;
   const { report } = useTips();
   const settings = useSettings();
   const otherWorkspaces = settings?.workspaces.filter((workspace) => workspace.id !== settings.activeWorkspace) ?? [];
   const otherLayers = (settings?.layers ?? []).filter((layer) => layer.id !== settings?.activeLayer);
   const groups = (settings?.groups ?? []).filter((group) => group.layer === settings?.activeLayer);
+  const own = groups.find((group) => group.own);
   // Two groups may share a name under different parents, so a subgroup is
   // offered by its path rather than on its own.
   const groupPath = (group: TabGroup): string => {
@@ -70,15 +74,16 @@ function SessionRow({ tab, session, topic, index, indent = 0, group, onGroupWith
   const cwd = session?.cwd || tab.cwd;
   const git = useGitSummary(cwd);
   const agent = session?.agent ?? tab.agent;
-  const fullTitle = tab.customTitle || session?.title || runningCommand(tab) || (tab.title === "shell" && cwd ? baseName(cwd) : tab.title) || "Terminal";
+  const fullTitle = tab.customTitle || session?.name || session?.title || runningCommand(tab) || (tab.title === "shell" && cwd ? baseName(cwd) : tab.title) || "Terminal";
   // An agent tab is labelled by a short name for its work rather than its
   // first prompt; a name the user typed always wins.
   const sessionKey = session?.session_id ?? tab.sessionId;
-  const named = useShortTitle(!tab.customTitle && agent && sessionKey ? `session:${sessionKey}` : undefined, topic ?? session?.title ?? (tab.paused ? tab.title : undefined));
+  const named = useShortTitle(!tab.customTitle && !session?.name && agent && sessionKey ? `session:${sessionKey}` : undefined, topic ?? session?.title ?? (tab.paused ? tab.title : undefined));
   const title = named?.long ?? fullTitle;
   const labels = named ? [named.long, named.short] : [fullTitle];
   const active = activeId === tab.termId;
   const waiting = session && ["needs_input", "needs_review"].includes(session.status);
+  const ping = session?.ping_reason ?? undefined;
   const tone = session ? statusTones[session.status] : undefined;
   const oscColor = tone ? undefined : tab.tabColor;
   const landing = dropZone === "before" || dropZone === "after";
@@ -97,7 +102,7 @@ function SessionRow({ tab, session, topic, index, indent = 0, group, onGroupWith
       else onPlace(id, tab, zone);
     }}
     style={groupColor ? { boxShadow: `inset 2px 0 0 var(--color-${groupColor})` } : undefined}
-    className={`relative border-b border-edge/80 px-2 py-2 ${indent === 2 ? "pl-7" : indent === 1 ? "pl-4" : ""}`}>
+    className={`relative border-b border-edge/80 px-2 ${compact ? "py-0.5" : "py-2"} ${indent === 2 ? "pl-7" : indent === 1 ? "pl-4" : ""}`}>
     {landing && <div aria-hidden className={`pointer-events-none absolute left-1 right-1 z-20 flex items-center ${dropZone === "before" ? "-top-px" : "-bottom-px"}`}>
       <span className="h-0.5 flex-1 rounded-full" style={{ background: `var(--color-${groupColor ?? "mut"})` }} />
       <span className="ml-1 rounded-full border border-edge3 bg-overlay px-1.5 text-[9px] leading-4 text-soft">{group ? `in ${group.name}` : "ungrouped"}</span>
@@ -106,7 +111,8 @@ function SessionRow({ tab, session, topic, index, indent = 0, group, onGroupWith
       onClick={() => { report({ action: "tab-click" }); onOpen(); }} onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === "Enter") onOpen(); }}
       onDoubleClick={() => { setName(title); setRenaming(true); }}
       onContextMenu={(event) => { event.preventDefault(); setMenu(true); }}
-      className={`group relative flex min-h-[56px] cursor-pointer items-center gap-2.5 rounded-md border px-2.5 py-2 outline-none focus-visible:border-mut ${tab.paused ? "border-dashed border-edge2 hover:border-edge3" : active ? "border-edge3 bg-card2" : "border-transparent hover:bg-card"}`}>
+      title={ping ? `Needs you: ${ping}` : undefined}
+      className={`group relative flex ${compact ? "min-h-[30px] py-1" : "min-h-[56px] py-2"} ${ping ? "ring-2 ring-accent shadow-[0_0_12px_var(--color-accent)]" : ""} cursor-pointer items-center gap-2.5 rounded-md border px-2.5 outline-none focus-visible:border-mut ${tab.paused ? "border-dashed border-edge2 hover:border-edge3" : active ? "border-edge3 bg-card2" : "border-transparent hover:bg-card"}`}>
       <span className={tab.paused ? "opacity-40" : undefined}><SessionIcon agent={agent} status={session?.status} color={oscColor} /></span>
       <div className="min-w-0 flex-1">
         {renaming ? <input aria-label="Session name" autoFocus value={name} onChange={(event) => setName(event.target.value)}
@@ -114,11 +120,12 @@ function SessionRow({ tab, session, topic, index, indent = 0, group, onGroupWith
           onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Enter") { renameTab(tab.termId, name); setRenaming(false); } if (event.key === "Escape") setRenaming(false); }}
           className="w-full rounded bg-bg px-1 text-xs text-ink outline-none" /> :
           <FitText options={labels} title={fullTitle} className={`text-[12px] ${tab.paused ? "text-mut" : "text-soft"}`} />}
-        <div className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-mut">
+        {!compact && <div className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-mut">
           {git ? <><Icon name="branch" size={10} /><span className="truncate">{git.branch}</span></> : <span className="truncate">{shortPath(cwd)}</span>}
           {agent && <span className="ml-auto shrink-0 text-dim">{agentLabels[agent]}</span>}
-        </div>
-        {waiting && tone && <div className={`mt-1 text-[10px] ${tone.text}`}>{statusLabels[session.status]}</div>}
+        </div>}
+        {ping && <div className="mt-1 flex items-center gap-1.5 text-[10px] text-accent"><span aria-hidden className="h-1.5 w-1.5 shrink-0 animate-ping rounded-full bg-accent" /><span className="truncate">{ping}</span></div>}
+        {waiting && tone && !compact && !ping && <div className={`mt-1 text-[10px] ${tone.text}`}>{statusLabels[session.status]}</div>}
       </div>
       <span className="self-start pt-0.5 text-[10px] text-dim group-hover:hidden">{tab.paused ? "paused" : index < 9 ? `${primaryHint}${index + 1}` : ""}</span>
       {dropZone === "into" && <div aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md border-2 border-accent/70 bg-accent/10">
@@ -133,7 +140,17 @@ function SessionRow({ tab, session, topic, index, indent = 0, group, onGroupWith
     {menu && <div ref={menuRef} role="menu" aria-label={`${title} options`} className="absolute left-3 right-3 z-50 mt-1 rounded-lg border border-edge3 bg-overlay p-1 shadow-xl">
       <button className="menu-item" onClick={() => { setMenu(false); setName(title); setRenaming(true); }}>Rename</button>
       {(groups.length > 0 || tab.groupId || tabs.length > 1) && <div className="px-2 pb-0.5 pt-1.5 text-[10px] tracking-widest text-dim">GROUP</div>}
-      {groups.filter((group) => group.id !== tab.groupId).map((group) => <button key={group.id} className="menu-item" onClick={() => { setMenu(false); setTabGroup(tab.termId, group.id); }}>Add to {groupPath(group)}</button>)}
+      {groups.filter((group) => group.id !== tab.groupId).map((group) => <button key={group.id} className="menu-item" onClick={() => { setMenu(false); setTabGroup(tab.termId, group.id); }}>Move to {groupPath(group)}</button>)}
+      {!own && <button className="menu-item" onClick={() => { setMenu(false); void createGroup([tab.termId], { name: "Mine", own: true }); }}>Move to Mine</button>}
+      {newGroup === undefined
+        ? <button className="menu-item" onClick={() => setNewGroup("")}>Move to new group…</button>
+        : <input aria-label="New group name" autoFocus placeholder="Group name" value={newGroup} onChange={(event) => setNewGroup(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setNewGroup(undefined);
+              if (event.key !== "Enter" || !newGroup.trim()) return;
+              setMenu(false); setNewGroup(undefined); void createGroup([tab.termId], { name: newGroup });
+            }}
+            className="mx-1 my-0.5 w-[calc(100%-0.5rem)] rounded border border-edge3 bg-card px-2 py-1 text-[11px] text-ink outline-none" />}
       {tab.groupId && <button className="menu-item" onClick={() => { setMenu(false); setTabGroup(tab.termId, null); }}>Remove from group</button>}
       {tabs.filter((other) => other.termId !== tab.termId && (!tab.groupId || other.groupId !== tab.groupId)).slice(0, 8).map((other) => <button key={other.termId} className="menu-item"
         onClick={() => { setMenu(false); onGroupWith(tab.termId, other); }}>Group with {other.customTitle || other.title}</button>)}
@@ -151,13 +168,14 @@ function SessionRow({ tab, session, topic, index, indent = 0, group, onGroupWith
 /** A group's header: its name, how many tabs it holds and, when collapsed, how
  *  many of them want something. Collapsing hides the rows, never the tabs:
  *  they keep running and the number chords still reach them. */
-function GroupHeader({ group, source, count, waiting, nested, onToggle, onChange, onDelete, onClose, onDropTab }: {
+function GroupHeader({ group, source, count, waiting, nested, onToggle, onChange, onDelete, onClose, onDropTab, onNewTab, onJump }: {
   group: TabGroup;
   /** What its tabs are about, which an auto-named group is named from. */
   source: string;
   count: number;
-  /** Tabs inside whose agent is waiting on the user. */
-  waiting: number;
+  /** Tabs inside whose agent is waiting on the user: for input (act now) or
+   *  for review (look when free). */
+  waiting: { input: number; review: number };
   /** A subgroup, so the header sits indented under its parent's. */
   nested?: boolean;
   onToggle: () => void;
@@ -166,6 +184,9 @@ function GroupHeader({ group, source, count, waiting, nested, onToggle, onChange
   /** Closes every tab the header counts, the group with them. */
   onClose: () => void;
   onDropTab: (termId: string) => void;
+  onNewTab: () => void;
+  /** Opens the first tab inside that is waiting on the user. */
+  onJump: () => void;
 }) {
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -181,7 +202,13 @@ function GroupHeader({ group, source, count, waiting, nested, onToggle, onChange
   const rename = () => { onChange({ ...group, name: name.trim() || group.name, autoName: false }); setRenaming(false); };
   const named = useShortTitle(group.autoName ? `group:${group.id}` : undefined, source);
   const labels = group.autoName && named ? [named.long, named.short] : [group.name];
-  return <div className="group relative"
+  const badge = (n: number, kind: "input" | "review") => n > 0 && <span role="button" tabIndex={-1} aria-label={`${n} waiting for ${kind}, open the first`} title={`Open the first tab waiting for ${kind}`}
+    onClick={(event) => { event.stopPropagation(); onJump(); }}
+    className={`flex items-center gap-1 rounded-full px-1.5 text-[10px] ${kind === "input" ? "bg-orange/20 text-orange" : "bg-blue/20 text-blue"}`}>
+    <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${kind === "input" ? "bg-orange" : "bg-blue"}`} />{n}</span>;
+  // A top-level header sticks while its rows scroll, so collapsing a long
+  // group never means scrolling back up to find its header.
+  return <div className={`group relative ${nested ? "" : "sticky top-0 z-10 bg-panel"}`}
     onDragOver={(event) => { if (event.dataTransfer.types.includes("text/deck-tab")) { event.preventDefault(); setOver(true); } }}
     onDragLeave={() => setOver(false)}
     onDrop={(event) => { event.preventDefault(); setOver(false); const termId = event.dataTransfer.getData("text/deck-tab"); if (termId) onDropTab(termId); }}>
@@ -198,9 +225,12 @@ function GroupHeader({ group, source, count, waiting, nested, onToggle, onChange
           className={`flex w-full items-center gap-1.5 py-1.5 pr-2 text-left text-[11px] ${nested ? "pl-5" : "pl-2"} ${group.color ? "" : over ? "bg-card2" : "hover:bg-card"}`}>
           <span aria-hidden className="w-2 text-dim">{group.collapsed ? "\u25b8" : "\u25be"}</span>
           <FitText options={labels} title={labels[0]} className="min-w-0 flex-1 text-soft" />
-          {waiting > 0 && group.collapsed && <span aria-label={`${waiting} waiting`} className="rounded-full bg-orange/20 px-1.5 text-[10px] text-orange">{waiting}</span>}
+          {group.collapsed && badge(waiting.input, "input")}
+          {group.collapsed && badge(waiting.review, "review")}
           <span className="text-dim group-hover:invisible">{count}</span>
         </button>}
+    {!renaming && <button aria-label={`New tab in ${group.name}`} title={`New tab in ${group.name}`} onClick={onNewTab}
+      className="absolute right-6 top-1.5 hidden text-mut hover:text-ink group-hover:block"><Icon name="plus" size={11} /></button>}
     {!renaming && <button aria-label={`Close ${group.name} and its ${count} tab${count === 1 ? "" : "s"}`}
       title="Close the group and its tabs" onClick={onClose}
       className="absolute right-2 top-1.5 hidden text-mut hover:text-red group-hover:block"><Icon name="x" size={11} /></button>}
@@ -309,7 +339,9 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
   };
   const launch = async (agent?: Agent) => {
     setMenu(false);
-    try { await newTab({ agent }); onView("terminal"); }
+    // The sidebar's own new-tab menu opens at the top level, outside any
+    // group; ⌘N is the way to open beside the focused tab, in its group.
+    try { await newTab({ agent, group: "" }); onView("terminal"); }
     catch (error) { setError(String(error)); }
   };
   const keybinds = resolveKeybinds(settings?.keybinds);
@@ -326,7 +358,7 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
   }, {});
   const waitingByLayer = allTabs.reduce<Record<string, number>>((counts, tab) => {
     const status = byTerm.get(tab.termId)?.status;
-    if (!layers.length || (status !== "needs_input" && status !== "needs_review")) return counts;
+    if (!layers.length || (status !== "needs_input" && status !== "needs_review" && !byTerm.get(tab.termId)?.ping_reason)) return counts;
     const id = layerOf(tab.layerId, layers);
     counts[id] = (counts[id] ?? 0) + 1;
     return counts;
@@ -416,8 +448,35 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
       await reopenTabs(held.length);
     });
   };
-  const waitingIn = (members: TermTab[]) =>
-    members.filter((tab) => ["needs_input", "needs_review"].includes(byTerm.get(tab.termId)?.status ?? "")).length;
+  const statusOf = (tab: TermTab) => byTerm.get(tab.termId)?.status;
+  const waitingIn = (members: TermTab[]) => ({
+    input: members.filter((tab) => statusOf(tab) === "needs_input").length,
+    review: members.filter((tab) => statusOf(tab) === "needs_review").length,
+  });
+  const activeId = useTabs().activeId;
+  const activePinged = Boolean(activeId && byTerm.get(activeId)?.ping_reason);
+  const lastActive = useRef(activeId);
+  // A ping clears when the user moves to its tab, not when it lands on the
+  // tab already open: they may have walked away from that one.
+  useEffect(() => {
+    if (activeId !== lastActive.current && activeId && activePinged) window.deck.sessions.unping(activeId);
+    lastActive.current = activeId;
+  }, [activeId, activePinged]);
+  const openTab = (termId: string) => { focusTab(termId); onView("terminal"); };
+  const [compact, setCompact] = useState(() => { try { return localStorage.getItem("deck.sidebar.compact") === "1"; } catch { return false; } });
+  const toggleCompact = () => setCompact((on) => { try { localStorage.setItem("deck.sidebar.compact", on ? "0" : "1"); } catch { /* per-viewer only */ } return !on; });
+  const topGroups = layerGroups.filter((group) => !group.parent);
+  const allCollapsed = topGroups.length > 0 && topGroups.every((group) => group.collapsed);
+  const collapseAll = () => saveGroups(layerGroups.map((group) => group.parent ? group : { ...group, collapsed: !allCollapsed }));
+  const ownGroup = layerGroups.find((group) => group.own);
+  const newTabInMine = async () => {
+    setMenu(false);
+    try {
+      const id = ownGroup?.id ?? await createGroup([], { name: "Mine", own: true });
+      await newTab({ group: id });
+      onView("terminal");
+    } catch (error) { setError(String(error)); }
+  };
 
   const pausedHere = visibleTabs.filter((tab) => tab.paused);
   const pausedAgents = pausedHere.filter((tab) => tab.agent).length;
@@ -433,10 +492,13 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
   const rows: React.JSX.Element[] = [];
   const done = new Set<string>();
   const drawn = new Set<string>();
-  const membersOf = (group: TabGroup) => visibleTabs.filter((tab) => tab.groupId === group.id);
+  // A pinged tab is lifted out of its group into the Needs you section, and
+  // goes back to its place when the ping clears.
+  const pingedTabs = visibleTabs.filter((tab) => byTerm.get(tab.termId)?.ping_reason);
+  const membersOf = (group: TabGroup) => visibleTabs.filter((tab) => tab.groupId === group.id && !byTerm.get(tab.termId)?.ping_reason);
   const childrenOf = (group: TabGroup) => layerGroups.filter((other) => other.parent === group.id);
   const row = (tab: TermTab, group?: TabGroup, indent = 0) => <SessionRow key={tab.termId} tab={tab} session={byTerm.get(tab.termId)} topic={topicOf(tab)}
-    index={tabs.indexOf(tab)} indent={indent} group={group} onGroupWith={groupWith} onPlace={place} onDrag={setDragging}
+    index={tabs.indexOf(tab)} indent={indent} group={group} compact={compact} onGroupWith={groupWith} onPlace={place} onDrag={setDragging}
     onOpen={() => { focusTab(tab.termId); onView("terminal"); }} />;
   const groupRows = (group: TabGroup, depth: number) => {
     drawn.add(group.id);
@@ -452,11 +514,20 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
       onChange={(next) => saveGroups(layerGroups.map((other) => other.id === group.id ? next : other))}
       onDelete={() => ungroup(group)}
       onClose={() => closeGroup(group, held)}
-      onDropTab={(termId) => joinGroup(termId, group)} />);
+      onDropTab={(termId) => joinGroup(termId, group)}
+      onNewTab={() => void newTab({ group: group.id }).then(() => onView("terminal"), (error) => setError(String(error)))}
+      onJump={() => { const first = held.find((tab) => statusOf(tab) === "needs_input") ?? held.find((tab) => statusOf(tab) === "needs_review"); if (first) openTab(first.termId); }} />);
     if (group.collapsed) return;
     for (const member of members) rows.push(row(member, group, depth + 1));
     for (const child of children) groupRows(child, depth + 1);
   };
+  if (pingedTabs.length) {
+    rows.push(<div key="needs-you" className="sticky top-0 z-10 flex items-center gap-1.5 bg-panel px-2 py-1.5 text-[11px] text-accent">
+      <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent" />Needs you<span className="ml-auto text-dim">{pingedTabs.length}</span>
+    </div>);
+    for (const tab of pingedTabs) { done.add(tab.termId); rows.push(row(tab, tab.groupId ? groupById.get(tab.groupId) : undefined)); }
+  }
+  if (ownGroup && !ownGroup.parent) groupRows(ownGroup, 0);
   for (const tab of visibleTabs) {
     if (done.has(tab.termId)) continue;
     const group = tab.groupId ? groupById.get(tab.groupId) : undefined;
@@ -482,13 +553,17 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
       <input aria-label="Search tabs" placeholder="Search tabs…" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent text-[12px] text-soft outline-none placeholder:text-dim" />
       {settings?.experiments.sessionSweep && <button aria-label="Sweep sessions" title="Sweep: close sessions whose pull requests are merged" onClick={() => setSweepOpen(true)} className="text-mut hover:text-ink"><Icon name="broom" size={14} /></button>}
       <button aria-label="Show sessions needing attention" aria-pressed={filter === "attention"} title="Filter: needs attention" onClick={() => setFilter(filter === "all" ? "attention" : "all")} className={filter === "attention" ? "text-orange" : "text-mut hover:text-ink"}><Icon name="sliders" size={14} /></button>
+      {topGroups.length > 0 && <button aria-label={allCollapsed ? "Expand all groups" : "Collapse all groups"} title={allCollapsed ? "Expand all groups" : "Collapse all groups"} onClick={collapseAll}
+        className="text-mut hover:text-ink"><Icon name={allCollapsed ? "expand" : "minus"} size={14} /></button>}
       <button aria-label="History" aria-pressed={view === "history"} title={`History (${formatChord(keybinds.history)})`} onClick={() => onView(view === "history" ? "terminal" : "history")}
         className={view === "history" ? "text-accent" : "text-mut hover:text-ink"}><Icon name="history" size={14} /></button>
       <button aria-label="New session" aria-expanded={menu} title="New session" onClick={() => setMenu(!menu)} className="text-mut hover:text-ink"><Icon name="plus" size={16} /></button>
       {menu && <div className="absolute right-2 top-9 z-50 w-48 rounded-lg border border-edge3 bg-overlay p-1 shadow-xl">
         <button aria-label="New terminal" onClick={() => void launch()} className="menu-item"><Icon name="terminal" />New terminal<span className="ml-auto text-dim">{formatChord(keybinds["tab.new"])}</span></button>
         {(["claude", "codex"] as const).map((agent) => <button key={agent} aria-label={`New ${agentLabels[agent]}`} onClick={() => void launch(agent)} className="menu-item"><Icon name="sparkle" />New {agentLabels[agent]}{agent === defaultAgent && <span className="ml-auto text-dim">{formatChord(keybinds["tab.newAgent"])}</span>}</button>)}
+        <button onClick={() => void newTabInMine()} className="menu-item"><Icon name="terminal" />New terminal in Mine</button>
         <div className="my-1 border-t border-edge2" />
+        <button aria-pressed={compact} onClick={() => { setMenu(false); toggleCompact(); }} className="menu-item"><Icon name="list" />{compact ? "Card rows" : "Compact rows"}</button>
         <button disabled={!tabs.length} onClick={closeAllTabs} className="menu-item disabled:opacity-40"><Icon name="x" />Close all tabs</button>
         <button onClick={() => { setMenu(false); onView("history"); }} className="menu-item"><Icon name="history" />History<span className="ml-auto text-dim">{formatChord(keybinds.history)}</span></button>
         <button onClick={() => { setMenu(false); setArchive(true); }} className="menu-item"><Icon name="terminal" />Session archive</button>
