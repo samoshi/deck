@@ -75,13 +75,36 @@ export function parseFrame(input: FrameInput, now = Date.now()): { frame: Canvas
 
 const sameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+const TASK_MARK = /^(\s*(?:[-*+]|\d+[.)])\s+\[)( |x|X)(\])/;
+
+/** Ticks each open task in `next` whose text was ticked in `previous`, so an
+ *  agent reposting its list does not wipe what the person ticked. */
+export function carryTicks(previous: string, next: string): string {
+  const ticked = new Set<string>();
+  for (const line of previous.split("\n")) {
+    const match = TASK_MARK.exec(line);
+    const text = match && line.slice(match[0].length).trim();
+    if (match && match[2] !== " " && text) ticked.add(text);
+  }
+  if (ticked.size === 0) return next;
+  return next
+    .split("\n")
+    .map((line) => {
+      const match = TASK_MARK.exec(line);
+      return match && match[2] === " " && ticked.has(line.slice(match[0].length).trim()) ? `${match[1]}x${match[3]}${line.slice(match[0].length)}` : line;
+    })
+    .join("\n");
+}
+
 /** Adds a tab, or replaces the content of the tab that already carries the
- *  title, which keeps its id, its place and its first spelling. */
+ *  title, which keeps its id, its place, its first spelling and, for
+ *  markdown, the person's ticks. */
 export function addFrame(termId: string, frame: CanvasFrame): CanvasFrame[] {
   const frames = getFrames(termId);
   const existing = frames.find((other) => sameTitle(other.title, frame.title));
   if (existing) {
-    return save(termId, frames.map((other) => (other === existing ? { ...frame, id: existing.id, title: existing.title, createdAt: existing.createdAt } : other)));
+    const content = frame.format === "markdown" && existing.format === "markdown" ? carryTicks(existing.content, frame.content) : frame.content;
+    return save(termId, frames.map((other) => (other === existing ? { ...frame, content, id: existing.id, title: existing.title, createdAt: existing.createdAt } : other)));
   }
   const next = [...frames, frame];
   while (next.length > MAX_FRAMES) {
@@ -111,7 +134,7 @@ export function toggleTask(content: string, line: number): string {
   const lines = content.split("\n");
   const current = lines[line - 1];
   if (current === undefined) return content;
-  lines[line - 1] = current.replace(/^(\s*(?:[-*+]|\d+[.)])\s+\[)( |x|X)(\])/, (_m, open: string, mark: string, close: string) => `${open}${mark === " " ? "x" : " "}${close}`);
+  lines[line - 1] = current.replace(TASK_MARK, (_m, open: string, mark: string, close: string) => `${open}${mark === " " ? "x" : " "}${close}`);
   return lines.join("\n");
 }
 
