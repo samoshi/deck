@@ -79,6 +79,22 @@ describe("canvas frames", () => {
     expect(canvas.updateFrame("term-t", parsed.frame.id, "  ")).toBeUndefined();
   });
 
+  it("keeps the person's ticks when an agent reposts a markdown tab under the same title", () => {
+    const add = (title: string, format: string, content: string, at: number) => {
+      const parsed = canvas.parseFrame({ format, title, content }, at);
+      if (!("frame" in parsed)) throw new Error(parsed.error);
+      return canvas.addFrame("term-k", parsed.frame);
+    };
+    add("Todo", "markdown", "- [ ] tokens\n- [ ] toggle\n  - [ ] nested\n1. [ ] remember", 1);
+    canvas.updateFrame("term-k", canvas.getFrames("term-k")[0].id, "- [x] tokens\n- [ ] toggle\n  - [X] nested\n1. [x] remember");
+    const reposted = add("todo", "markdown", "- [ ] tokens\n- [ ] toggle\n  - [ ] nested\n2. [ ] remember \n- [ ] brand new", 2);
+    expect(reposted[0].content).toBe("- [x] tokens\n- [ ] toggle\n  - [x] nested\n2. [x] remember \n- [ ] brand new");
+
+    add("Plain", "code", "- [x] tokens", 3);
+    expect(add("Plain", "code", "- [ ] tokens", 4)[1].content).toBe("- [ ] tokens");
+    expect(add("Plain", "markdown", "- [ ] tokens", 5)[1].content).toBe("- [ ] tokens");
+  });
+
   it("installs a canvas skill that posts to the canvas endpoint of the terminal's deck", () => {
     expect(SKILLS["deck-canvas"]).toContain("name: deck-canvas");
     expect(SKILLS["deck-canvas"]).toContain('/api/canvas?format=markdown');
