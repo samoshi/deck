@@ -12,6 +12,8 @@ import path from "node:path";
 import { expandHome, forwardToWsl, homeDir, viaWsl, terminalProcess, toWslPath } from "./platform.js";
 import { serverPort } from "./port.js";
 import type { ClientMessage, HostMessage, SpawnRequest, TermMeta as HostTermMeta } from "./ptyHost.js";
+import { claimManagerTab, managerArgs, resumedManagerGroup } from "./managers.js";
+import { transcriptPath } from "./indexer.js";
 import { clearTermLinks, linkTermToIssue, linkTermToWorkspace, moveTermSessions, placeTerm, registerAgentTerm, endTermSessions, unpingTerm, rememberTabs, rememberedTabs, termPlacement, termWorkspace, updateForegroundSession } from "./sessions.js";
 import { getSettings, updateSettings } from "./settings.js";
 import { closeMissing, noteTabs, recordClose, recordOpen } from "./history.js";
@@ -436,6 +438,12 @@ export async function liveTermIds(): Promise<string[]> {
 }
 
 export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta> {
+  // Resuming a manager's conversation (deck reopening its tabs after a
+  // restart) brings it back with deck's tools, not as a plain session.
+  const managerGroup = opts.sessionId && sessionAgent(opts.sessionId) === "claude" && (opts.agent ?? "claude") === "claude" && !opts.extraArgs
+    ? resumedManagerGroup(opts.sessionId, () => transcriptPath("claude", opts.sessionId!))
+    : undefined;
+  if (managerGroup !== undefined) opts = { ...opts, extraArgs: managerArgs() };
   const spawn = spawnRequest(opts);
   const reply = await client!.request<"created">({ type: "create", spawn });
   // Hosts surviving a dev restart may predate structured agent metadata.
@@ -451,6 +459,7 @@ export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta
   placeTerm(meta.id, { layer: opts.layer ?? activeLayer, group });
   meta.layer = opts.layer ?? activeLayer;
   meta.group = group;
+  if (managerGroup !== undefined) claimManagerTab(meta.id, managerGroup);
   registerAgentTerm(meta);
   recordOpen({ ...meta, cwd: spawn.cwd });
   for (const window of BrowserWindow.getAllWindows()) if (visibleTo(window.webContents, meta)) window.webContents.send("term:created", meta);

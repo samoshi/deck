@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { shellQuote } from "../shared/agents.js";
 import { markManager, recordParent } from "./activity.js";
 import { kvGet, kvSet } from "./db.js";
@@ -17,7 +18,7 @@ const groups = new Map<string, string>();
 // of deck's window: the terminals do (the pty host keeps running), so the
 // roles must too, or a manager comes back as a plain tab.
 const STORE = "managers";
-interface Stored { groups: Record<string, string>; parents: Record<string, string> }
+interface Stored { groups: Record<string, string>; parents: Record<string, string>; sessions?: Record<string, string> }
 const stored = (): Stored => kvGet<Stored>(STORE) ?? { groups: {}, parents: {} };
 const persist = (change: (s: Stored) => void) => { const next = stored(); change(next); kvSet(STORE, next); };
 
@@ -25,7 +26,7 @@ const persist = (change: (s: Stored) => void) => { const next = stored(); change
 export function restoreManagers(liveTerms: string[]): void {
   const live = new Set(liveTerms);
   const { groups: savedGroups, parents } = stored();
-  const keep: Stored = { groups: {}, parents: {} };
+  const keep: Stored = { groups: {}, parents: {}, sessions: stored().sessions ?? {} };
   for (const [termId, group] of Object.entries(savedGroups)) {
     if (!live.has(termId)) continue;
     markManager(termId);
@@ -49,11 +50,54 @@ export function linkWorker(worker: string, manager: string): void {
 /** A tab calling deck at its own address is a manager, whoever started it:
  *  one from before roles were kept, or one the user launched by hand. */
 export function adoptManager(termId: string): void {
+  rememberSession(termId);
   if (groups.has(termId)) return;
   const placed = termPlacement(termId).group;
   const named = placed ? getSettings().groups.find((g) => g.id === placed)?.name : undefined;
   const session = listSessions().find((x) => x.term_id === termId && x.status !== "ended");
   const group = named || session?.name || session?.title || `Manager ${++started}`;
+  markManager(termId);
+  groups.set(termId, group);
+  persist((s) => { s.groups[termId] = group; });
+  rememberSession(termId);
+}
+
+// A whole deck restart (an install) ends the terminals too. Deck reopens each
+// remembered tab by resuming its conversation, so a manager's conversation
+// is remembered with its group, and resuming it brings back a manager.
+
+const bareId = (sessionId: string) => sessionId.replace(/^codex:/, "");
+
+/** Notes the conversation behind a manager tab, once deck knows it. */
+function rememberSession(termId: string): void {
+  const group = groups.get(termId);
+  const session = listSessions().find((x) => x.term_id === termId && x.status !== "ended" && !x.session_id.startsWith("pending:"));
+  if (!group || !session || stored().sessions?.[session.session_id] === group) return;
+  persist((s) => { s.sessions = { ...s.sessions, [session.session_id]: group }; });
+}
+
+/** The group of a manager whose conversation is being resumed. A
+ *  conversation from before deck kept this is a manager when its transcript
+ *  started workers through deck ("" when its group is not known). */
+export function resumedManagerGroup(sessionId: string, transcript?: () => string | undefined): string | undefined {
+  const id = bareId(sessionId);
+  const saved = stored().sessions?.[id];
+  if (saved) return saved;
+  const file = transcript?.();
+  if (!file) return undefined;
+  try {
+    const text = readFileSync(file, "utf8");
+    // Known to be a manager; its group comes from where the tab is placed.
+    return text.includes('"name":"mcp__deck__start_agent"') ? "" : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A resumed manager tab takes its role and group back. */
+export function claimManagerTab(termId: string, saved: string): void {
+  const placed = termPlacement(termId).group;
+  const group = saved || (placed && getSettings().groups.find((g) => g.id === placed)?.name) || `Manager ${++started}`;
   markManager(termId);
   groups.set(termId, group);
   persist((s) => { s.groups[termId] = group; });
