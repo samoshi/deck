@@ -6,7 +6,7 @@ vi.mock("../src/main/db.js", () => ({
   kvSet: (key: string, value: unknown) => kv.set(key, JSON.stringify(value)),
 }));
 const canvas = await import("../src/main/canvas.js");
-const { SKILLS } = await import("../src/main/hooksInstall.js");
+const { SKILLS, CANVAS_CLI } = await import("../src/main/hooksInstall.js");
 
 describe("canvas frames", () => {
   beforeEach(() => kv.clear());
@@ -95,12 +95,39 @@ describe("canvas frames", () => {
     expect(add("Plain", "markdown", "- [ ] tokens", 5)[1].content).toBe("- [ ] tokens");
   });
 
-  it("installs a canvas skill that posts to the canvas endpoint of the terminal's deck", () => {
+  it("installs a canvas skill that drives the board through the canvas CLI of the terminal's deck", () => {
     expect(SKILLS["deck-canvas"]).toContain("name: deck-canvas");
-    expect(SKILLS["deck-canvas"]).toContain('/api/canvas?format=markdown');
-    expect(SKILLS["deck-canvas"]).toContain("- [ ]");
-    expect(SKILLS["deck-canvas"]).toContain('-H "x-deck-term: $DECK_TERM_ID"');
-    expect(SKILLS["deck-canvas"]).toContain("${DECK_PORT:-47800}");
+    expect(SKILLS["deck-canvas"]).toContain("~/.claude/skills/deck-canvas/canvas wait");
+    expect(SKILLS["deck-canvas"]).not.toContain("__CLI__");
+    expect(SKILLS["deck-canvas"]).not.toContain("\u2014");
+    expect(CANVAS_CLI).toContain("${DECK_PORT:-47800}");
+    expect(CANVAS_CLI).toContain('-H "x-deck-term: $DECK_TERM_ID"');
     expect(SKILLS["deck-review"]).toContain("/api/review");
+  });
+
+  it("removes one attachment by title, keeps pins, and marks the ones nobody used for a day stale without removing them", () => {
+    const add = (title: string, at: number) => {
+      const parsed = canvas.parseFrame({ format: "markdown", title, content: "x" }, at);
+      if (!("frame" in parsed)) throw new Error(parsed.error);
+      return canvas.addFrame("term-s", parsed.frame);
+    };
+    const day = canvas.STALE_AFTER;
+    add("Handover", 1_000);
+    add("Randy", 2_000);
+    add("Gone", day + 6_000);
+    expect(canvas.removeFrameByTitle("term-s", " gone ")?.map((frame) => frame.title)).toEqual(["Handover", "Randy"]);
+    expect(canvas.removeFrameByTitle("term-s", "nope")).toBeUndefined();
+    const [handover, randy] = canvas.getFrames("term-s");
+    canvas.pinFrame("term-s", handover.id, true);
+    canvas.markViewed("term-s", randy.id, day + 3_000);
+    const later = canvas.getFrames("term-s");
+    expect(later.map((frame) => canvas.isStale(frame, day + 10_000))).toEqual([false, false]);
+    expect(later.map((frame) => canvas.isStale(frame, 3 * day))).toEqual([false, true]);
+    // A repost keeps the pin; eviction past the cap skips pinned tabs.
+    add("Handover", 5_000);
+    expect(canvas.getFrames("term-s")[0].pinned).toBe(true);
+    for (let i = 0; i < canvas.MAX_FRAMES + 2; i++) add(`Tab ${i}`, 10_000 + i);
+    expect(canvas.getFrames("term-s").map((frame) => frame.title)).toContain("Handover");
+    expect(canvas.getFrames("term-s")).toHaveLength(canvas.MAX_FRAMES);
   });
 });
