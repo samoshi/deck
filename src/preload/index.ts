@@ -1,3 +1,4 @@
+import type { Alert } from "../main/alerts.js";
 import type { ActivityEvent, ActivityNode } from "../shared/activity.js";
 import type { DeckTheme } from "../shared/themes.js";
 import type { DeckPlugin, ExtensionCatalog } from "../shared/extensions.js";
@@ -229,6 +230,22 @@ const api = {
       ipcRenderer.on("activity:changed", listener);
       return () => ipcRenderer.removeListener("activity:changed", listener);
     },
+  },
+  /** "Claude needs you": questions and pings raised on every channel (main/alerts.ts). */
+  alerts: {
+    list: (): Promise<Alert[]> => ipcRenderer.invoke("alerts:list"),
+    answer: (id: string, answer: string): Promise<boolean> => ipcRenderer.invoke("alerts:answer", id, answer),
+    dismiss: (id: string): void => ipcRenderer.send("alerts:dismiss", id),
+    onChanged: (cb: (alerts: Alert[]) => void): (() => void) => {
+      const listener = (_e: unknown, alerts: Alert[]) => cb(alerts);
+      ipcRenderer.on("alerts:changed", listener);
+      return () => ipcRenderer.removeListener("alerts:changed", listener);
+    },
+  },
+  telegram: {
+    /** After the user messaged their bot: finds the chat and saves token and chat. */
+    connect: (token: string): Promise<{ ok: true; name: string } | { ok: false; error: string }> => ipcRenderer.invoke("telegram:connect", token),
+    test: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("telegram:test"),
   },
   /** Views in windows of their own (see openPopout in main). */
   popout: {

@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("electron", () => ({ app: { getPath: () => "/tmp", isPackaged: false }, BrowserWindow: { getAllWindows: () => [] }, ipcMain: { on: vi.fn(), handle: vi.fn() }, Notification: { isSupported: () => false } }));
 vi.mock("../src/main/pty.js", () => ({ createTerm: vi.fn(), fileTermInGroup: vi.fn() }));
 vi.mock("../src/main/settings.js", () => ({ getSettings: () => ({ groups: [] }) }));
+vi.mock("../src/main/db.js", () => ({ kvGet: () => undefined, kvSet: vi.fn() }));
+vi.mock("../src/main/sessions.js", () => ({ termPlacement: () => ({}), listSessions: () => [] }));
 
 const { activityTree, listActivity, markManager, onActivity, readActivityFile, recordActivity, recordParent, resetActivity } = await import("../src/main/activity.js");
 const { freshGroupName, managerArgs } = await import("../src/main/managers.js");

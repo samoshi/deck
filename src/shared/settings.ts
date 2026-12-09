@@ -359,6 +359,8 @@ export interface DeckSettings extends WorkspaceSettings {
   liveSource: string;
   terminalAppearance: TerminalAppearanceSettings;
   experiments: ExperimentSettings;
+  /** Where deck reaches you on your phone when Claude needs you (see main/telegram.ts). */
+  telegram: TelegramSettings;
 }
 
 export const defaultWorkspaceSettings: WorkspaceSettings = {
@@ -386,6 +388,16 @@ export const defaultWorkspaceSettings: WorkspaceSettings = {
  *  `opensUrl` is set, the last URL the command prints is opened in the browser
  *  instead of being thrown away, which is how a button reaches a local tool
  *  whose address is not fixed. */
+/** A Telegram bot of your own: deck sends it what Claude asks you, with the
+ *  answers as buttons, and hears your tap. Empty token: off. */
+export interface TelegramSettings {
+  botToken: string;
+  /** Your chat with the bot; filled in by Connect after you message the bot. */
+  chatId: string;
+  /** Also message when a tab waits on you (a permission prompt), not only when Claude asks. */
+  tabsWaiting: boolean;
+}
+
 export interface CustomButton {
   id: string;
   label: string;
@@ -433,4 +445,5 @@ export const defaultSettings: DeckSettings = {
     cursorStyle: "block",
   },
   experiments: { sessionSweep: false },
+  telegram: { botToken: "", chatId: "", tabsWaiting: false },
 };

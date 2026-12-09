@@ -28,6 +28,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  Notification,
   screen,
   Tray,
 } from "electron";
@@ -63,8 +64,7 @@ import {
   setWindowSet,
   startPtyHost,
   stopPtyHost,
-  onTermExit,
-} from "./pty.js";
+  onTermExit, liveTermIds } from "./pty.js";
 import { onServerStatus, retryServer, serverStatus, startServer, stopServer } from "./server.js";
 import {
   addDrafts,
@@ -112,7 +112,9 @@ import {
 } from "./board/board.js";
 import { listSessions, onSessionsChanged, removeSession, termPlacement } from "./sessions.js";
 import { activityTree, forgetTerm, listActivity, onActivity, readActivityFile } from "./activity.js";
-import { forgetManager, listManagers, startManager } from "./managers.js";
+import { forgetManager, listManagers, restoreManagers, startManager } from "./managers.js";
+import { answerAlert, configureAlerts, dismissAlert, listAlerts } from "./alerts.js";
+import { findChat, tellOnTelegram } from "./telegram.js";
 import { clearFrames, getFrames, markViewed, onCanvasChanged, pinFrame, removeFrame, toggleTask, updateFrame } from "./canvas.js";
 import { answerItem, clearBoard, dismissItem, getBoard, getUserItems, onBoardChanged as onCanvasBoardChanged, onUserItemsChanged, replyItem, tickItem } from "./canvasBoard.js";
 import { invalidateSessionPullRequests, sessionPullRequests } from "./sessionPrs.js";
@@ -439,6 +441,8 @@ app.whenReady().then(async () => {
       detail: `${err instanceof Error ? err.message : String(err)}\n\nDetails are in pty-host.log and deck-main.log in ${app.getPath("userData")}.`,
     });
   }
+  // Managers and their workers keep their roles across a window restart.
+  void liveTermIds().then(restoreManagers).catch((err) => console.error("deck: restoring managers", err));
   startLiveReload();
   onLiveChanged(installAppMenu);
   startIndexer();
@@ -501,6 +505,42 @@ app.whenReady().then(async () => {
     main.webContents.send("term:focus", String(termId));
   });
   onTermExit((id) => { forgetTerm(id); forgetManager(id); });
+
+  // "Claude needs you" (see alerts.ts): the banner hears of every change, the
+  // taskbar flashes while anything is open, a notification goes out per alert.
+  const notices = new Set<Notification>();
+  configureAlerts({
+    changed: (alerts) => broadcast("alerts:changed", alerts),
+    flash: (on) => { for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed() && (!on || !win.isFocused())) win.flashFrame(on); },
+    notify: (alert) => {
+      if (!Notification.isSupported()) return;
+      const notice = new Notification({ title: `${alert.urgent ? "‼ " : "! "}Claude needs you`, body: `${alert.who}: ${alert.question}`, urgency: alert.urgent ? "critical" : "normal" });
+      notices.add(notice);
+      notice.on("close", () => notices.delete(notice));
+      notice.on("click", () => {
+        notices.delete(notice);
+        showWindow("main");
+        wins.get("main")?.webContents.send("term:focus", alert.termId);
+      });
+      notice.show();
+    },
+  });
+  ipcMain.handle("alerts:list", () => listAlerts());
+  ipcMain.handle("alerts:answer", (_e, id: string, answer: string) => answerAlert(String(id), String(answer)));
+  ipcMain.on("alerts:dismiss", (_e, id: string) => dismissAlert(String(id)));
+  ipcMain.handle("telegram:connect", async (_e, token: string) => {
+    const chat = await findChat(String(token).trim());
+    if (!chat) return { ok: false as const, error: "No message found. Open your bot in Telegram, send it any message, then press Connect again." };
+    await updateSettings({ telegram: { ...getSettings().telegram, botToken: String(token).trim(), chatId: chat.chatId } });
+    await tellOnTelegram({ botToken: String(token).trim(), chatId: chat.chatId }, "Deck is connected. When Claude needs you, it asks here.");
+    return { ok: true as const, name: chat.name };
+  });
+  ipcMain.handle("telegram:test", async () => {
+    const { telegram } = getSettings();
+    if (!telegram.botToken || !telegram.chatId) return { ok: false, error: "Connect a bot first" };
+    try { await tellOnTelegram(telegram, "Test from Deck: this is where Claude reaches you."); return { ok: true }; }
+    catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+  });
   ipcMain.handle("sharing:summary", () => sharingSummary());
   ipcMain.handle("sharing:current", async (_e, cwd?: string) =>
     setCurrentProject(cwd ? await repoRoot(cwd) : undefined));

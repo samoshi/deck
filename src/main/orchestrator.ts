@@ -8,8 +8,10 @@ import { boardProvider } from "./board/provider.js";
 import { attentionReasons, getPrInbox, prsAwaitingReview, refreshPrInbox, type InboxPr } from "./prInbox.js";
 import { listRepos } from "./providers.js";
 import { announcePing, createTerm, fileTermInGroup, killTerm, sendToTerm, userTypedWithin } from "./pty.js";
-import { isManager, recordParent } from "./activity.js";
-import { managerGroup } from "./managers.js";
+import { isManager } from "./activity.js";
+import { linkWorker, managerGroup } from "./managers.js";
+import { raisePing, raiseQuestion } from "./alerts.js";
+import { getBoard, postBoard } from "./canvasBoard.js";
 import { getSettings } from "./settings.js";
 import { listSessions, pingSession, unpingTerm, type AgentSession } from "./sessions.js";
 
@@ -69,6 +71,44 @@ function liveSession(args: Json): AgentSession | undefined {
 const TYPING_GUARD_MS = 10_000;
 const BUSY: ReadonlySet<string> = new Set(["working", "needs_input"]);
 
+// Asking the user. A question is a decision on the asking tab's canvas board,
+// raised as an alert on every channel (see alerts.ts), so it reaches the user
+// wherever they are. The answer lands on the board, where the agent reads it.
+
+const MAX_QUESTION = 140;
+
+function decisionState(termId: string, id: string): { answered: true; answer: string } | { answered: false; dismissed?: boolean } | undefined {
+  const item = getBoard(termId).items.find((i) => i.id === id && i.kind === "decision");
+  if (!item) return undefined;
+  if (item.answer && item.status === "done") return { answered: true, answer: item.answer };
+  return item.status === "dropped" ? { answered: false, dismissed: true } : { answered: false };
+}
+
+async function waitForDecision(termId: string, id: string, seconds: number): Promise<{ answered: true; answer: string } | { answered: false; dismissed?: boolean }> {
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    const state = decisionState(termId, id) ?? { answered: false, dismissed: true };
+    if (state.answered || state.dismissed || Date.now() >= deadline) return state;
+    await new Promise((r) => setTimeout(r, 750));
+  }
+}
+
+const clampWait = (value: unknown, fallback: number) => (value === undefined ? fallback : Math.max(0, Math.min(600, Number(value) || 0)));
+
+/** A forced send or close into a busy session throws away work in flight, so
+ *  a manager needs the user's answer to an ask_user question first. Callers
+ *  without a tab of their own (the Ask deck chat, where the user is the one
+ *  typing) are not held to it. */
+function requireApproval(caller: string | undefined, approval: unknown, what: string): string | undefined {
+  if (!caller) return undefined;
+  const id = approval ? String(approval) : "";
+  const state = id ? decisionState(caller, id) : undefined;
+  if (!state?.answered) {
+    throw new Error(`Not done: ${what} would throw away the work the session has in flight. Ask the user first with ask_user (say what is lost and what it saves, recommendation first), then pass its decision id as approval once they answered. A session that writes nothing for minutes is usually still writing a long answer, not stuck.`);
+  }
+  return state.answer;
+}
+
 // A relaunch of the same job while the first tab is still starting is the
 // usual source of duplicate tabs, so start_agent hands back the first one.
 const recentStarts = new Map<string, { termId: string; at: number }>();
@@ -109,11 +149,13 @@ const tools: Tool[] = [
     inputSchema: schema({
       session_id: str("Session id from list_sessions"),
       text: str("What to send"),
-      force: { type: "boolean", description: "Send even while the agent is working or the user is typing" },
+      force: { type: "boolean", description: "Send even while the agent is working or the user is typing. A manager needs approval for this." },
+      approval: str("Id of an ask_user decision the user answered, allowing a forced send into a busy session"),
     }, ["session_id", "text"]),
-    run: async (args) => {
+    run: async (args, { caller }) => {
       const session = liveSession({ session_id: args.session_id });
       if (!session?.term_id) throw new Error("That session is not running in a deck terminal");
+      if (args.force && BUSY.has(session.status)) requireApproval(caller, args.approval, `typing into ${session.name || "the session"} while it is ${session.status}`);
       if (!args.force) {
         if (BUSY.has(session.status)) throw new Error(`Not sent: the session is ${session.status}. ${session.name ? `Use SendMessage to "${session.name}", or retry` : "Retry"} when list_sessions shows it idle.`);
         if (userTypedWithin(session.term_id, TYPING_GUARD_MS)) throw new Error("Not sent: the user typed in that tab in the last 10 seconds. Retry shortly.");
@@ -133,6 +175,7 @@ const tools: Tool[] = [
       issue_key: str("Board issue key to link the session to"),
       group: str("Tab group to file the new tab under, by name; made if missing"),
       name: str("Session name (Claude only), so you can reach the agent with SendMessage; also the tab title"),
+      model: str("Model for the worker (Claude only): an alias like opus, sonnet, haiku, fable, or a full model id. Leave out for the user's default. A running session's model cannot be changed; start it right."),
       wait_seconds: { type: "integer", description: "How long to wait for the agent to report in, default 30; 0 returns at once" },
     }, ["prompt"]),
     run: async (args, { caller }) => {
@@ -146,11 +189,13 @@ const tools: Tool[] = [
         const running = listSessions().find((s) => s.term_id === earlier.termId && s.status !== "ended");
         if (running) return { term_id: earlier.termId, cwd, agent, deduped: true, status: running.session_id.startsWith("pending:") ? "starting" : running.status, note: "The same job is already open in this tab; not starting a second one. If it is stuck, ping the user rather than relaunching." };
       }
-      const meta = await createTerm({ cwd, agent, prompt, name: args.name ? String(args.name) : undefined, closeOnExit: true, issueKey: args.issue_key ? String(args.issue_key) : undefined });
+      const model = args.model ? String(args.model).trim() : undefined;
+      if (model && !/^[\w.[\]-]{2,60}$/.test(model)) throw new Error(`Not a model name: ${model}`);
+      const meta = await createTerm({ cwd, agent, prompt, name: args.name ? String(args.name) : undefined, model, closeOnExit: true, issueKey: args.issue_key ? String(args.issue_key) : undefined });
       recentStarts.set(key, { termId: meta.id, at: Date.now() });
       // A manager's workers hang under it in the Claude view, and land in its
       // group unless it names another.
-      if (caller) recordParent(meta.id, caller);
+      if (caller) linkWorker(meta.id, caller);
       const groupName = args.group ? String(args.group) : caller && isManager(caller) ? managerGroup(caller) : undefined;
       const group = groupName ? (await fileTermInGroup(meta.id, groupName)).group : undefined;
       const wait = args.wait_seconds === undefined ? 30 : Math.max(0, Math.min(120, Number(args.wait_seconds) || 0));
@@ -161,6 +206,44 @@ const tools: Tool[] = [
         session_id: session?.session_id,
         ...(wait && !session ? { note: `The agent has not reported in after ${wait}s; it may be stuck on a trust, login or update prompt. Ping the user with ping_session instead of starting it again.` } : {}),
       };
+    },
+  },
+  {
+    name: "ask_user",
+    description: "Ask the user a question and wait for the answer. It goes on your canvas board as a decision with one button per option and is raised as \"Claude needs you\": a banner across deck, a flashing taskbar, a desktop notification and, when set up, a Telegram message they can answer from their phone. Use it before anything that throws away work, costs real money or time, or that the user may not want, and whenever their instruction can be read two ways. Put your recommendation first. Returns the answer, or answered: false when the wait ran out (then call wait_for_answer; do not act as if they agreed).",
+    inputSchema: schema({
+      question: str("The question, short and concrete: what happens with each answer and what it costs"),
+      options: { type: "array", items: { type: "string" }, description: "2 to 4 answers, your recommendation first" },
+      urgent: { type: "boolean", description: "Work is blocked or being lost until they answer" },
+      wait_seconds: { type: "integer", description: "How long to wait for the answer, default 120, at most 600; 0 returns at once" },
+    }, ["question", "options"]),
+    run: async (args, { caller }) => {
+      if (!caller) throw new Error("ask_user needs a manager tab; in the Ask deck chat, ask the user in your reply instead");
+      const question = String(args.question ?? "").replace(/\s+/g, " ").trim();
+      const options = (Array.isArray(args.options) ? args.options : []).map((o) => String(o).trim()).filter(Boolean).slice(0, 4);
+      if (!question) throw new Error("Give a question");
+      if (options.length < 2) throw new Error("Give at least two options, your recommendation first");
+      const id = `ask-${Date.now().toString(36)}`;
+      const text = question.length > MAX_QUESTION ? `${question.slice(0, MAX_QUESTION - 1)}…` : question;
+      postBoard(caller, { items: [{ id, kind: "decision", text, options: options.map((o) => o.slice(0, 80)) }] }, { replace: false });
+      const who = listSessions().find((s) => s.term_id === caller && s.status !== "ended");
+      raiseQuestion({ termId: caller, itemId: id, who: who?.name || who?.title || "Your manager", question, options: options.map((o) => o.slice(0, 80)), urgent: Boolean(args.urgent) });
+      const state = await waitForDecision(caller, id, clampWait(args.wait_seconds, 120));
+      return { decision_id: id, ...state, ...(state.answered ? {} : { note: "No answer yet. Call wait_for_answer with this decision_id, or carry on with work that does not depend on it. Never assume a yes." }) };
+    },
+  },
+  {
+    name: "wait_for_answer",
+    description: "Wait for the user's answer to an ask_user question. Returns the answer, or answered: false when the wait ran out.",
+    inputSchema: schema({
+      decision_id: str("The decision_id ask_user returned"),
+      wait_seconds: { type: "integer", description: "How long to wait, default 300, at most 600" },
+    }, ["decision_id"]),
+    run: async (args, { caller }) => {
+      if (!caller) throw new Error("wait_for_answer needs a manager tab");
+      const id = String(args.decision_id);
+      if (!decisionState(caller, id)) throw new Error(`No question ${id} on your board`);
+      return { decision_id: id, ...(await waitForDecision(caller, id, clampWait(args.wait_seconds, 300))) };
     },
   },
   {
@@ -177,6 +260,7 @@ const tools: Tool[] = [
       if (!reason) throw new Error("Give a reason");
       const session = pingSession({ sessionId: args.session_id ? String(args.session_id) : undefined, termId: args.term_id ? String(args.term_id) : undefined }, reason);
       announcePing(session.term_id!, session.name || session.title || "A session", reason);
+      raisePing({ termId: session.term_id!, who: session.name || session.title || "A session", reason });
       return { session_id: session.session_id, term_id: session.term_id, pinged: true };
     },
   },
@@ -196,14 +280,18 @@ const tools: Tool[] = [
     inputSchema: schema({
       session_id: str("Session id from list_sessions"),
       term_id: str("Terminal id, as start_agent returns"),
-      force: { type: "boolean", description: "Close even while the agent is working or waiting on the user" },
+      force: { type: "boolean", description: "Close even while the agent is working or waiting on the user. A manager needs approval for this." },
+      approval: str("Id of an ask_user decision the user answered, allowing a busy session to be closed"),
     }),
-    run: async (args) => {
+    run: async (args, { caller }) => {
       if (!args.session_id && !args.term_id) throw new Error("Give session_id or term_id");
       const session = liveSession(args);
       const termId = session?.term_id ?? (args.term_id ? String(args.term_id) : undefined);
       if (!termId) throw new Error("That session is not running in a deck terminal");
-      if (session && BUSY.has(session.status) && !args.force) throw new Error(`Not closed: the session is ${session.status}. Read it first, or pass force.`);
+      if (session && BUSY.has(session.status)) {
+        if (!args.force) throw new Error(`Not closed: the session is ${session.status}. A worker that is quiet is usually still writing; wait for it, or ask the user with ask_user before closing it.`);
+        requireApproval(caller, args.approval, `closing ${session.name || "the session"} while it is ${session.status}`);
+      }
       killTerm(termId);
       return { term_id: termId, closed: true };
     },
@@ -310,7 +398,10 @@ export const COORDINATOR_RULES = [
   "- Name each worker in start_agent and reach it with your SendMessage tool by that name; send_to_session is the fallback and refuses while the worker is busy or the user is typing.",
   "- A start_agent that reports started: false is stuck on a prompt in its tab: ping_session the user, never start it again.",
   "- Close every worker you started once it is done or superseded, with close_session; never type /exit.",
-  "- Workers ask you, not the user; only you bring a question to the user, with ping_session when they need to act in a tab.",
+  "- Workers ask you, not the user; only you bring a question to the user: ask_user for a choice (it reaches their phone), ping_session when they need to act in a tab.",
+  "- Ask before anything that throws away work or money: closing or retyping into a busy worker, restarting one, a costly run. deck refuses those without an answered ask_user. When an instruction can be read two ways (does it cover the workers already running?), ask instead of picking the costly reading.",
+  "- A worker that writes nothing for minutes is usually generating a long answer or file, not stuck. Check list_sessions: working means leave it be.",
+  "- Pick each worker's model with start_agent's model (opus, sonnet, fable, ...). A running session's model cannot be changed; the user's choice applies to the next workers unless they say otherwise.",
 ].join("\n");
 
 export interface JsonRpc {

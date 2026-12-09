@@ -114,7 +114,7 @@ export function ManagerDock({ onView }: { onView: (view: View) => void }) {
   if (!open) {
     return (
       <button onClick={() => toggle(true)} aria-label="Open managers" title="Your managers and their agents"
-        className="fixed bottom-4 right-4 z-40 flex items-center gap-2 rounded-full border border-edge2 bg-panel px-3.5 py-2 text-[12px] text-ink shadow-[0_8px_30px_#0008] hover:border-edge3">
+        className="fixed font-sans bottom-4 right-4 z-40 flex items-center gap-2 rounded-full border border-edge2 bg-panel px-3.5 py-2 text-[12px] text-ink shadow-[0_8px_30px_#0008] hover:border-edge3">
         <Icon name="sparkle" size={14} className="text-accent" />
         Managers
         {managers.length > 0 && <span className="text-dim">{managers.length}</span>}
@@ -125,7 +125,7 @@ export function ManagerDock({ onView }: { onView: (view: View) => void }) {
   }
 
   return (
-    <section aria-label="Managers dock" className="fixed bottom-4 right-4 z-40 flex h-[600px] max-h-[calc(100vh-6rem)] w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-edge2 bg-panel shadow-[0_12px_40px_#000a]">
+    <section aria-label="Managers dock" className="fixed font-sans bottom-4 right-4 z-40 flex h-[600px] max-h-[calc(100vh-6rem)] w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-edge2 bg-panel shadow-[0_12px_40px_#000a]">
       <div className="flex items-center gap-1 border-b border-edge px-3 py-2">
         {(["managers", "ask"] as const).map((id) => (
           <button key={id} role="tab" aria-selected={tab === id} onClick={() => pickTab(id)}

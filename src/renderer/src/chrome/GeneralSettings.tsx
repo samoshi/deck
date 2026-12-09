@@ -1,4 +1,5 @@
 import { BUTTON_PRESETS } from "./customButtons.js";
+import { TelegramSettings } from "./TelegramSettings.js";
 import { useEffect, useState } from "react";
 import { isMac } from "../../../shared/platform.js";
 import { askModels, type DeckSettings, type StartCwd } from "../../../shared/settings.js";
@@ -140,6 +141,8 @@ export function GeneralSettings() {
           <Toggle checked={settings.showTips} onChange={(showTips) => void update({ showTips })}>Show one-off tips about shortcuts you could use</Toggle>
         </Card>
         </div>
+
+        <TelegramSettings settings={settings} update={async (patch) => { await update(patch); }} />
 
         <Card title="Sidebar buttons" description="Your own buttons at the foot of the sidebar. Each runs one command in your login shell; tick In a tab to watch it run (a login that shows a code or waits on the browser), or Opens a link and the last address the command prints is opened in your browser, so a local tool whose port or token moves is still one click away.">
           {settings.customButtons.map((button, index) => {

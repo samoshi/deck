@@ -31,9 +31,11 @@ export interface AgentLaunch {
   name?: string;
   /** Extra arguments, already quoted for the shell (a manager's MCP config). */
   extraArgs?: string;
+  /** Model alias or id (Claude only): opus, sonnet, fable, claude-opus-5-5. */
+  model?: string;
 }
 
-export function agentCommand({ agent = "claude", sessionId, newSessionId, prompt, name, extraArgs }: AgentLaunch): string {
+export function agentCommand({ agent = "claude", sessionId, newSessionId, prompt, name, extraArgs, model }: AgentLaunch): string {
   const parts: string[] = [agent];
   if (name && agent === "claude") parts.push("--name", shellQuote(name));
   if (sessionId) {
@@ -42,6 +44,7 @@ export function agentCommand({ agent = "claude", sessionId, newSessionId, prompt
   } else if (newSessionId && agent === "claude") {
     parts.push("--session-id", shellQuote(newSessionId));
   }
+  if (model && agent === "claude") parts.push("--model", shellQuote(model));
   if (extraArgs && agent === "claude") parts.push(extraArgs);
   if (prompt) parts.push("--", shellQuote(prompt));
   return parts.join(" ");

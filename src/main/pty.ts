@@ -1,4 +1,5 @@
 import { terminalEnv } from "./ptyEnv.js";
+import { clearPings } from "./alerts.js";
 import { agentLaunch } from "./claudeSessions.js";
 import { agentCommand, agentUpdateCommand, sessionAgent, sessionKey, type AgentLaunch } from "../shared/agents.js";
 import { app, BrowserWindow, ipcMain, Notification, type WebContents } from "electron";
@@ -98,7 +99,7 @@ function spawnRequest(opts: TermCreateOptions): SpawnRequest {
   // new one stays a placeholder until its first hook, and the tab reads its
   // id from the command (see the renderer's store).
   const sessionId = launch.sessionId;
-  const command = agent ? agentCommand({ agent, ...launch, prompt: opts.prompt, name: opts.name, extraArgs: opts.extraArgs }) : opts.command;
+  const command = agent ? agentCommand({ agent, ...launch, prompt: opts.prompt, name: opts.name, extraArgs: opts.extraArgs, model: opts.model }) : opts.command;
   const cwd = startCwd(opts.cwd);
   // PowerShell cannot run the upgrade line; bash in WSL can.
   const canUpdate = Boolean(agent && command && getSettings().updateAgentsOnLaunch && (!isWindows || viaWsl));
@@ -389,10 +390,11 @@ export async function startPtyHost(): Promise<void> {
   ipcMain.handle("term:attach", (event, id: string) => client!.attach(id, event.sender));
   ipcMain.on("term:input", (_e, id: string, data: string) => {
     unpingTerm(id);
+    clearPings(id);
     lastUserInput.set(id, Date.now());
     client!.send({ type: "input", id, data });
   });
-  ipcMain.on("term:unping", (_e, id: string) => unpingTerm(id));
+  ipcMain.on("term:unping", (_e, id: string) => { unpingTerm(id); clearPings(id); });
   ipcMain.on("term:resize", (_e, id: string, cols: number, rows: number) =>
     client!.send({ type: "resize", id, cols, rows }),
   );
@@ -423,6 +425,13 @@ export async function startPtyHost(): Promise<void> {
 }
 
 /** Opens a terminal (optionally running an agent) and tells every window about it. */
+/** Ids of the terminals the pty host runs now. */
+export async function liveTermIds(): Promise<string[]> {
+  if (!client) return [];
+  const { terms } = await client.request<"list">({ type: "list" });
+  return terms.map((meta) => meta.id);
+}
+
 export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta> {
   const spawn = spawnRequest(opts);
   const reply = await client!.request<"created">({ type: "create", spawn });

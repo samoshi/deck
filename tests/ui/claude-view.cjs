@@ -64,6 +64,18 @@ module.exports = async ({ run, click, wait, screenshot }) => {
   await wait(300);
   if (await mode() !== 'sam' || await claudeView()) throw Error('Sam mode still shows the Claude view');
 
+  // Claude needs you: a question from a manager shows across deck with its
+  // answers as buttons; a tap answers it and the band goes.
+  await run(`window.deck.raiseAlert({ id: 'q1', termId: '1', itemId: 'ask-1', who: 'Unasked', question: 'Restart both Fable workers on Opus? About 10 minutes of their work is lost.', options: ['Keep them on Fable', 'Restart on Opus'], urgent: true, at: Date.now() })`);
+  await wait(300);
+  const band = await run(`(() => { const el = document.querySelector('[aria-label="Claude needs you"]'); return el ? { text: el.textContent, title: document.title, height: el.getBoundingClientRect().height } : null; })()`);
+  if (!band || !band.text.includes('CLAUDE NEEDS YOU') || !band.text.includes('Unasked:') || !band.title.startsWith('(!)') || band.height < 30) throw Error('No Claude needs you band: ' + JSON.stringify(band));
+  await screenshot('needs-you');
+  await click('Answer: Keep them on Fable');
+  await wait(300);
+  const answered = await run(`({ answers: window.deck.alertAnswers(), band: Boolean(document.querySelector('[aria-label="Claude needs you"]')) })`);
+  if (answered.band || answered.answers[0]?.answer !== 'Keep them on Fable') throw Error('Answering the band did not answer it: ' + JSON.stringify(answered));
+
   // The pop-out: the same renderer at #popout=claude shows only the Claude
   // view, following every tab, with no terminals.
   const { BrowserWindow } = require('electron');
@@ -76,5 +88,5 @@ module.exports = async ({ run, click, wait, screenshot }) => {
   const popped = await pop.webContents.executeJavaScript(`({ view: Boolean(document.querySelector('[aria-label="Claude view"]')), rows: document.querySelectorAll('[data-activity-row]').length, terminals: document.querySelectorAll('.xterm').length })`);
   pop.destroy();
   if (!popped.view || !popped.rows || popped.terminals) throw Error('The pop-out did not show the Claude view alone: ' + JSON.stringify(popped) + ' ' + popErrors.join(' | '));
-  console.log('Claude view passed: modes, drawer, live, code, files, agents, split, managers, pop-out.');
+  console.log('Claude view passed: modes, drawer, live, code, files, agents, split, managers, needs-you, pop-out.');
 };

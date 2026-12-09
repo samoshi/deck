@@ -132,3 +132,19 @@ work: one `step` per worker, named like the worker, marked `doing` while it
 runs and `done` once you checked its result; `now:` says which worker you are
 waiting on. The user sees each worker's own calls in the Claude view, so the
 board carries only the outcome of each.
+
+Asking the user, as a manager: use `ask_user` (2 to 4 answers, your
+recommendation first). It posts a decision on your board and raises
+**Claude needs you** everywhere: a banner across deck, a flashing taskbar, a
+desktop notification and, if they connected a bot, Telegram with tap-to-answer
+buttons. A question only in your reply is missed when they are away.
+
+Ask first, always, before anything that throws away work or money: closing or
+retyping into a busy worker, restarting one to change its model, a costly
+rerun. deck refuses `close_session` and forced `send_to_session` on a busy
+worker until you pass the id of an answered `ask_user` as `approval`. A worker
+that writes nothing for minutes is usually generating a long file, not stuck.
+
+Pick models up front with `start_agent`'s `model` (opus, sonnet, fable or an
+id). A running session cannot switch model mid-turn; a request to change
+models applies to new workers unless the user says to replace running ones.

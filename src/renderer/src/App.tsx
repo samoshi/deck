@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ManagerDock } from "./agents/ManagerDock.js";
 import { WorkModeProvider } from "./chrome/WorkMode.js";
 import { WorkArea } from "./chrome/WorkArea.js";
+import { NeedsYou } from "./chrome/NeedsYou.js";
 import { AgentPage } from "./agents/AgentPage.js";
 import { ChatProvider } from "./agents/ChatStore.js";
 import { BoardView } from "./board/BoardView.js";
@@ -245,6 +246,7 @@ function Shell() {
     <div className={`flex h-full flex-col ${mode !== "normal" ? "focus-mode" : ""}`} data-display-mode={mode}>
       <FocusModeBar view={view} />
       <div className="workbench-chrome"><Titlebar onSearch={() => setSearchOpen(true)} sidebarOpen={sidebarOpen} onView={setView} onSidebar={toggleSidebar} /></div>
+      <NeedsYou onOpen={() => setView("terminal")} />
       <div className="flex min-h-0 flex-1">
         {sidebarOpen && <div className="workbench-chrome flex min-h-0"><Sidebar view={view} onView={setView} /></div>}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">

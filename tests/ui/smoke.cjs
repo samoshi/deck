@@ -28,7 +28,7 @@ app.whenReady().then(async () => {
   await window.loadFile(path.join(root, 'out/renderer/index.html'));
   const run = (script) => window.webContents.executeJavaScript(script);
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const screenshot = async (name) => { await wait(200); fs.writeFileSync(path.join(output, name + '.png'), (await window.webContents.capturePage()).toPNG()); };
+  const screenshot = async (name) => { window.webContents.invalidate(); await wait(250); fs.writeFileSync(path.join(output, name + '.png'), (await window.webContents.capturePage()).toPNG()); };
   const click = async (label) => {
     // Labels carry the shortcut, written as on a Mac ("Close (⌘⇧E)"); on
     // Windows the same button says "Close (Ctrl+Shift+E)", so a label that

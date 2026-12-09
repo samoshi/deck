@@ -9,6 +9,16 @@ const state = vi.hoisted(() => ({
     { session_id: "s4", agent: "claude", cwd: "/repos/api", status: "working", term_id: "t4", name: "worker-a" },
   ] as Record<string, unknown>[],
 }));
+const kv = vi.hoisted(() => new Map<string, string>());
+vi.mock("../src/main/db.js", () => ({
+  kvGet: (key: string) => (kv.has(key) ? JSON.parse(kv.get(key)!) : undefined),
+  kvSet: (key: string, value: unknown) => kv.set(key, JSON.stringify(value)),
+}));
+const raised = vi.hoisted(() => ({ questions: [] as Record<string, unknown>[], pings: [] as Record<string, unknown>[] }));
+vi.mock("../src/main/alerts.js", () => ({
+  raiseQuestion: (q: Record<string, unknown>) => { raised.questions.push(q); return q; },
+  raisePing: (p: Record<string, unknown>) => { raised.pings.push(p); return p; },
+}));
 vi.mock("../src/main/autofix.js", () => ({ checkoutFor: (repo: string) => (repo.endsWith("api") ? "/repos/api" : undefined), fixPrompt: () => "fix", runningFixes: () => [], startFix: vi.fn() }));
 vi.mock("../src/main/github.js", () => ({ prDetail: async () => null }));
 vi.mock("../src/main/indexer.js", () => ({ lastMessages: (id: string, limit: number) => [{ role: "assistant", text: `${id} ${limit}`, ts: 0 }] }));
@@ -37,6 +47,7 @@ vi.mock("../src/main/sessions.js", () => ({
   listSessions: () => state.sessions,
 }));
 const { boardProjects, handleMcp, toolNames } = await import("../src/main/orchestrator.js");
+const { answerItem, getBoard } = await import("../src/main/canvasBoard.js");
 
 const call = (name: string, args: Record<string, unknown> = {}) => handleMcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
 const text = (r: Awaited<ReturnType<typeof handleMcp>>) => (r.body as { result: { content: { text: string }[]; isError?: boolean } }).result;
@@ -126,5 +137,55 @@ describe("deck MCP server", () => {
     expect(text(await call("search_issues", { query: "project = APP" })).content[0].text).toContain("project = APP");
     expect(text(await call("pr_inbox")).content[0].text).toContain("No PR data yet");
     expect(boardProjects()).toEqual(["APP", "OPS", "api"]);
+  });
+
+  describe("a manager tab as the caller (the Fable-to-Opus incident)", () => {
+    const asManager = (name: string, args: Record<string, unknown> = {}) => handleMcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, undefined, "tm");
+
+    it("refuses to force-close or force-type into a busy worker without the user's answer", async () => {
+      const killed = state.killed.length, sent = state.sent.length;
+      const close = text(await asManager("close_session", { session_id: "s4", force: true }));
+      expect(close.isError).toBe(true);
+      expect(close.content[0].text).toContain("ask_user");
+      expect(text(await asManager("send_to_session", { session_id: "s4", text: "/model opus", force: true })).isError).toBe(true);
+      expect(text(await asManager("close_session", { session_id: "s4", force: true, approval: "made-up" })).isError).toBe(true);
+      expect(state.killed.length).toBe(killed);
+      expect(state.sent.length).toBe(sent);
+      // An idle session closes without asking.
+      expect(text(await asManager("close_session", { session_id: "s1" })).isError).toBeUndefined();
+    });
+
+    it("asks the user on the board and every channel, then lets the answer through", async () => {
+      const pending = asManager("ask_user", { question: "Restart both Fable workers on Opus? About 10 minutes of their work is lost.", options: ["Keep them on Fable", "Restart on Opus"], urgent: true, wait_seconds: 5 });
+      await vi.waitFor(() => expect(raised.questions.length).toBe(1));
+      const question = raised.questions[0] as { termId: string; itemId: string; options: string[]; urgent: boolean };
+      expect(question).toMatchObject({ termId: "tm", options: ["Keep them on Fable", "Restart on Opus"], urgent: true });
+      expect(getBoard("tm").items.find((i) => i.id === question.itemId)).toMatchObject({ kind: "decision", status: "open" });
+      answerItem("tm", question.itemId, "Restart on Opus");
+      const result = JSON.parse(text(await pending).content[0].text);
+      expect(result).toMatchObject({ decision_id: question.itemId, answered: true, answer: "Restart on Opus" });
+      expect(text(await asManager("close_session", { session_id: "s4", force: true, approval: question.itemId })).isError).toBeUndefined();
+      expect(state.killed.at(-1)).toBe("t4");
+    });
+
+    it("never treats a timeout as a yes", async () => {
+      const result = JSON.parse(text(await asManager("ask_user", { question: "Rerun the pilot?", options: ["No", "Yes"], wait_seconds: 0 })).content[0].text);
+      expect(result).toMatchObject({ answered: false });
+      expect(result.note).toContain("Never assume a yes");
+      expect(text(await asManager("close_session", { session_id: "s4", force: true, approval: result.decision_id })).isError).toBe(true);
+      expect(text(await asManager("ask_user", { question: "Go?", options: ["Yes"] })).isError).toBe(true);
+      expect(text(await call("ask_user", { question: "Go?", options: ["Yes", "No"] })).isError).toBe(true);
+    });
+
+    it("starts a worker on the model asked for", async () => {
+      await asManager("start_agent", { cwd: "/repos/api", prompt: "Build the CLI", model: "opus", wait_seconds: 0 });
+      expect(state.created.at(-1)).toMatchObject({ model: "opus" });
+      expect(text(await asManager("start_agent", { cwd: "/repos/api", prompt: "x", model: "opus; rm -rf /", wait_seconds: 0 })).isError).toBe(true);
+    });
+
+    it("raises a ping as an alert too", async () => {
+      await asManager("ping_session", { session_id: "s1", reason: "accept the trust prompt" });
+      expect(raised.pings.at(-1)).toMatchObject({ termId: "t1", reason: "accept the trust prompt" });
+    });
   });
 });

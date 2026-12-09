@@ -9,8 +9,10 @@ import { addFrame, clearFrames, frameByTitle, getFrames, parseFrame, pinFrame, r
 import { ACTION_TYPES, adoptItems, clearBoard, followSession, formatBoard, formatEvents, formatUserItems, getBoard, getEvents, parseBoardText, patchBoard, patchItem, postBoard, removeItem, takeUnseen, waitEvents, type BoardDraft, type ItemPatch } from "./canvasBoard.js";
 import { SERVER_PORT, serverPort, setServerPort } from "./port.js";
 import { portCandidates, superviseServer, type ServerStatus, type Supervisor } from "./serverSupervisor.js";
-import { applyHook, requestReview, type HookPayload } from "./sessions.js";
+import { applyHook, listSessions, requestReview, type HookPayload } from "./sessions.js";
 import { recordActivity, type ActivityPayload } from "./activity.js";
+import { noteTabWaiting } from "./alerts.js";
+import { adoptManager } from "./managers.js";
 
 // deck's local HTTP surface: Claude Code hooks curl into it and deck's own
 // assistants reach their MCP tools through it. Loopback only.
@@ -39,6 +41,11 @@ export function buildApp(): Hono {
     const term = c.req.header("x-deck-term") || null;
     applyHook(payload, term, c.req.header("x-deck-agent") === "codex" ? "codex" : "claude");
     recordActivity(payload as ActivityPayload, term);
+    // A permission prompt: deck shows it already; the phone hears of it only if asked.
+    if (term && payload.hook_event_name === "Notification" && ["permission_prompt", "elicitation_dialog"].includes(String(payload.notification_type))) {
+      const session = listSessions().find((s) => s.term_id === term && s.status !== "ended");
+      noteTabWaiting(term, session?.name || session?.title || "A Claude tab", String((payload as { message?: string }).message ?? "it needs your answer"));
+    }
     if (term) followSession(term, payload.hook_event_name, payload.source);
     return c.json({ ok: true });
   });
@@ -230,6 +237,7 @@ export function buildApp(): Hono {
   app.post("/api/mcp/term/:term", async (c) => {
     const message = (await c.req.json().catch(() => null)) as JsonRpc | null;
     if (!message?.method) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+    adoptManager(c.req.param("term"));
     const { status, body } = await handleMcp(message, undefined, c.req.param("term"));
     return body === undefined ? c.body(null, 202) : c.json(body, status as 200);
   });
