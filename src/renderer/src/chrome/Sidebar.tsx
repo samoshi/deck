@@ -464,6 +464,7 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
   }, [activeId, activePinged]);
   const openTab = (termId: string) => { focusTab(termId); onView("terminal"); };
   const [compact, setCompact] = useState(() => { try { return localStorage.getItem("deck.sidebar.compact") === "1"; } catch { return false; } });
+  const [idleOpen, setIdleOpen] = useState(false);
   const toggleCompact = () => setCompact((on) => { try { localStorage.setItem("deck.sidebar.compact", on ? "0" : "1"); } catch { /* per-viewer only */ } return !on; });
   const topGroups = layerGroups.filter((group) => !group.parent);
   const allCollapsed = topGroups.length > 0 && topGroups.every((group) => group.collapsed);
@@ -528,17 +529,46 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
     for (const tab of pingedTabs) { done.add(tab.termId); rows.push(row(tab, tab.groupId ? groupById.get(tab.groupId) : undefined)); }
   }
   if (ownGroup && !ownGroup.parent) groupRows(ownGroup, 0);
+  // Tabs outside any group sort into agents and shells. A tab whose agent has
+  // exited is a shell from then on; a paused tab goes by what it ran.
+  const isAgent = (tab: TermTab) => tab.paused ? Boolean(tab.agent) : byTerm.has(tab.termId);
+  const looseAgents: TermTab[] = [];
+  const looseShells: TermTab[] = [];
   for (const tab of visibleTabs) {
     if (done.has(tab.termId)) continue;
     const group = tab.groupId ? groupById.get(tab.groupId) : undefined;
     // A subgroup is drawn as part of its parent, so the parent is what the
     // first member of either opens.
     const top = group?.parent ? groupById.get(group.parent) ?? group : group;
-    if (!top) { done.add(tab.termId); rows.push(row(tab)); continue; }
+    if (!top) { done.add(tab.termId); (isAgent(tab) ? looseAgents : looseShells).push(tab); continue; }
     groupRows(top, 0);
   }
   // An emptied group keeps its header, so it is still a place to drop a tab.
   for (const group of layerGroups) if (!group.parent && !drawn.has(group.id)) groupRows(group, 0);
+  const sectionHeader = (key: string, label: string, count: number) => rows.push(<div key={key} className="flex items-center gap-1.5 px-2 pb-1 pt-3 text-[11px] text-dim">
+    {label}<span className="ml-auto">{count}</span>
+  </div>);
+  if (looseAgents.length) {
+    sectionHeader("section-agents", "Agents", looseAgents.length);
+    const rank = (tab: TermTab) => ({ needs_input: 0, needs_review: 1, working: 2 } as Record<string, number>)[statusOf(tab) ?? ""] ?? 3;
+    const sorted = [...looseAgents].sort((a, b) => rank(a) - rank(b));
+    // Idle agents fold into one row once there are a few, so the ones doing
+    // something stay in view; the open tab is never folded away.
+    const idle = sorted.filter((tab) => rank(tab) === 3 && tab.termId !== activeId);
+    const fold = idle.length >= 2 && !searching;
+    for (const tab of sorted) if (!fold || !idle.includes(tab)) rows.push(row(tab));
+    if (fold) {
+      rows.push(<button key="idle-agents" aria-expanded={idleOpen} onClick={() => setIdleOpen(!idleOpen)}
+        className="mx-2 flex items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] text-dim hover:bg-card2 hover:text-soft">
+        <span aria-hidden className="w-2">{idleOpen ? "\u25be" : "\u25b8"}</span>{idle.length} idle
+      </button>);
+      if (idleOpen) for (const tab of idle) rows.push(row(tab, undefined, 1));
+    }
+  }
+  if (looseShells.length) {
+    sectionHeader("section-shells", "Shells", looseShells.length);
+    for (const tab of looseShells) rows.push(row(tab));
+  }
 
   return <aside aria-label="Sessions" style={{ width }} onWheel={onWheel} className="relative flex shrink-0 select-none flex-col border-r border-edge bg-panel font-sans">
     <div role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabIndex={0}
