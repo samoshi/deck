@@ -13,7 +13,7 @@ import { linkWorker, managerGroup } from "./managers.js";
 import { raisePing, raiseQuestion } from "./alerts.js";
 import { getBoard, postBoard } from "./canvasBoard.js";
 import { getSettings } from "./settings.js";
-import { listSessions, pingSession, unpingTerm, type AgentSession } from "./sessions.js";
+import { listSessions, pingSession, termPlacement, termWorkspace, unpingTerm, type AgentSession } from "./sessions.js";
 
 // The tools the agent page's assistant gets, served over MCP (streamable
 // HTTP, JSON responses) from deck's own server. This is what turns "ask deck"
@@ -191,13 +191,19 @@ const tools: Tool[] = [
       }
       const model = args.model ? String(args.model).trim() : undefined;
       if (model && !/^[\w.[\]-]{2,60}$/.test(model)) throw new Error(`Not a model name: ${model}`);
-      const meta = await createTerm({ cwd, agent, prompt, name: args.name ? String(args.name) : undefined, model, closeOnExit: true, issueKey: args.issue_key ? String(args.issue_key) : undefined });
+      // A worker opens beside the tab that started it (same workspace, layer
+      // and group), not wherever the user happens to be looking.
+      const home = caller ? termPlacement(caller) : {};
+      const homeWorkspace = caller ? termWorkspace(caller) : undefined;
+      const meta = await createTerm({ cwd, agent, prompt, name: args.name ? String(args.name) : undefined, model, closeOnExit: true, issueKey: args.issue_key ? String(args.issue_key) : undefined, workspace: homeWorkspace, layer: home.layer, group: args.group ? undefined : home.group });
       recentStarts.set(key, { termId: meta.id, at: Date.now() });
       // A manager's workers hang under it in the Claude view, and land in its
       // group unless it names another.
       if (caller) linkWorker(meta.id, caller);
       const groupName = args.group ? String(args.group) : caller && isManager(caller) ? managerGroup(caller) : undefined;
-      const group = groupName ? (await fileTermInGroup(meta.id, groupName)).group : undefined;
+      // Filing by name works in the workspace on screen only; elsewhere the
+      // worker keeps the manager's own group from above.
+      const group = groupName && (!meta.group || args.group) ? await fileTermInGroup(meta.id, groupName).then((r) => r.group, () => undefined) : groupName;
       const wait = args.wait_seconds === undefined ? 30 : Math.max(0, Math.min(120, Number(args.wait_seconds) || 0));
       const session = wait ? await waitForStart(meta.id, wait) : undefined;
       return {

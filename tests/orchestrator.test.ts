@@ -45,6 +45,8 @@ vi.mock("../src/main/sessions.js", () => ({
   },
   unpingTerm: (id: string) => { state.unpinged.push(id); return true; },
   listSessions: () => state.sessions,
+  termPlacement: (id: string) => (id === "tm" ? { layer: "layer-unasked", group: "g-unasked" } : {}),
+  termWorkspace: (id: string) => (id === "tm" ? "ws-home" : undefined),
 }));
 const { boardProjects, handleMcp, toolNames } = await import("../src/main/orchestrator.js");
 const { answerItem, getBoard } = await import("../src/main/canvasBoard.js");
@@ -180,6 +182,8 @@ describe("deck MCP server", () => {
     it("starts a worker on the model asked for", async () => {
       await asManager("start_agent", { cwd: "/repos/api", prompt: "Build the CLI", model: "opus", wait_seconds: 0 });
       expect(state.created.at(-1)).toMatchObject({ model: "opus" });
+      // Beside its manager, not wherever the user is looking.
+      expect(state.created.at(-1)).toMatchObject({ workspace: "ws-home", layer: "layer-unasked", group: "g-unasked" });
       expect(text(await asManager("start_agent", { cwd: "/repos/api", prompt: "x", model: "opus; rm -rf /", wait_seconds: 0 })).isError).toBe(true);
     });
 

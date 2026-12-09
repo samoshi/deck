@@ -89,6 +89,9 @@ export interface TermCreateOptions extends AgentLaunch {
   group?: string;
   /** Close the tab when the agent exits instead of dropping to a shell. */
   closeOnExit?: boolean;
+  /** Workspace the terminal belongs to; the active one when left out. A
+   *  manager's workers go in the manager's, whatever is on screen. */
+  workspace?: string;
 }
 
 function spawnRequest(opts: TermCreateOptions): SpawnRequest {
@@ -135,7 +138,7 @@ function spawnRequest(opts: TermCreateOptions): SpawnRequest {
     prompt: opts.prompt,
     issueKey: opts.issueKey,
     windowSet: opts.windowSet,
-    workspace: getSettings().activeWorkspace,
+    workspace: opts.workspace ?? getSettings().activeWorkspace,
   };
 }
 
@@ -441,7 +444,9 @@ export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta
   if (meta.workspace) linkTermToWorkspace(meta.id, meta.workspace);
   // A terminal opens in the layer and group that are on screen, so a new tab
   // lands where the user is looking rather than at the top of the sidebar.
-  const { activeLayer, groups } = getSettings();
+  const settings = getSettings();
+  const home = settings.workspaces.find((w) => w.id === spawn.workspace);
+  const { activeLayer, groups } = home ?? settings;
   const group = opts.group && groups.some((g) => g.id === opts.group && g.layer === (opts.layer ?? activeLayer)) ? opts.group : undefined;
   placeTerm(meta.id, { layer: opts.layer ?? activeLayer, group });
   meta.layer = opts.layer ?? activeLayer;
