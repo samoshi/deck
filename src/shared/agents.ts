@@ -24,10 +24,13 @@ export interface AgentLaunch {
   agent?: Agent;
   sessionId?: string;
   prompt?: string;
+  /** Session name, so a coordinator can address the agent with SendMessage. */
+  name?: string;
 }
 
-export function agentCommand({ agent = "claude", sessionId, prompt }: AgentLaunch): string {
+export function agentCommand({ agent = "claude", sessionId, prompt, name }: AgentLaunch): string {
   const parts: string[] = [agent];
+  if (name && agent === "claude") parts.push("--name", shellQuote(name));
   if (sessionId) {
     const id = agent === "codex" ? sessionId.replace(/^codex:/, "") : sessionId;
     parts.push(agent === "codex" ? "resume" : "--resume", shellQuote(id));

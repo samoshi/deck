@@ -23,10 +23,12 @@ const REPORT_CWD = "$__deckPrompt = $function:prompt; function global:prompt { \
 
 /** Arguments that start the user's shell, running `command` first when given
  *  and dropping back to a prompt when it exits. */
-export function shellArgs(command?: string): string[] {
-  if (isWindows) return ["-NoLogo", "-NoExit", "-Command", command ? `${REPORT_CWD}; ${command}` : REPORT_CWD];
+export function shellArgs(command?: string, { keepShell = true }: { keepShell?: boolean } = {}): string[] {
+  if (isWindows) return ["-NoLogo", ...(keepShell ? ["-NoExit"] : []), "-Command", command ? `${REPORT_CWD}; ${command}` : REPORT_CWD];
   // A command still runs inside a login shell so PATH and profile apply.
-  return command ? ["-l", "-i", "-c", `${command}; exec ${userShell} -l`] : ["-l"];
+  // Without keepShell the tab closes with the command, as a worker tab should.
+  if (!command) return ["-l"];
+  return ["-l", "-i", "-c", keepShell ? `${command}; exec ${userShell} -l` : command];
 }
 
 /** Runs a command the way the user's own prompt would, so version managers apply. */

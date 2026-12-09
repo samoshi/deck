@@ -7,9 +7,9 @@ import { createIssue, getBoardCache, searchIssues } from "./board/board.js";
 import { boardProvider } from "./board/provider.js";
 import { attentionReasons, getPrInbox, prsAwaitingReview, refreshPrInbox, type InboxPr } from "./prInbox.js";
 import { listRepos } from "./providers.js";
-import { announcePing, createTerm, fileTermInGroup, sendToTerm } from "./pty.js";
+import { announcePing, createTerm, fileTermInGroup, killTerm, sendToTerm, userTypedWithin } from "./pty.js";
 import { getSettings } from "./settings.js";
-import { listSessions, pingSession, unpingTerm } from "./sessions.js";
+import { listSessions, pingSession, unpingTerm, type AgentSession } from "./sessions.js";
 
 // The tools the agent page's assistant gets, served over MCP (streamable
 // HTTP, JSON responses) from deck's own server. This is what turns "ask deck"
@@ -54,6 +54,34 @@ function describeInbox() {
   };
 }
 
+/** The live session running in a deck terminal, by session or terminal id. */
+function liveSession(args: Json): AgentSession | undefined {
+  const sessions = listSessions().filter((s) => s.term_id && s.status !== "ended");
+  if (args.session_id) return sessions.find((s) => s.session_id === args.session_id);
+  if (args.term_id) return sessions.find((s) => s.term_id === args.term_id);
+  return undefined;
+}
+
+const TYPING_GUARD_MS = 10_000;
+const BUSY: ReadonlySet<string> = new Set(["working", "needs_input"]);
+
+// A relaunch of the same job while the first tab is still starting is the
+// usual source of duplicate tabs, so start_agent hands back the first one.
+const recentStarts = new Map<string, { termId: string; at: number }>();
+const DEDUPE_MS = 10 * 60_000;
+const startKey = (cwd: string, prompt: string) => `${cwd}\0${prompt.trim()}`;
+
+/** Waits for the agent in a new tab to report through its hooks. A tab that
+ *  never reports is usually stuck on a trust, login or update prompt. */
+async function waitForStart(termId: string, seconds: number): Promise<AgentSession | undefined> {
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    const session = listSessions().find((s) => s.term_id === termId && s.status !== "ended" && !s.session_id.startsWith("pending:"));
+    if (session || Date.now() >= deadline) return session;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
 const tools: Tool[] = [
   {
     name: "list_sessions",
@@ -73,11 +101,19 @@ const tools: Tool[] = [
   },
   {
     name: "send_to_session",
-    description: "Type a message into a running agent session's terminal and submit it: answer its question, approve its plan, or give it a follow-up task.",
-    inputSchema: schema({ session_id: str("Session id from list_sessions"), text: str("What to send") }, ["session_id", "text"]),
+    description: "Type a message into a running agent session's terminal and submit it: answer its question, approve its plan, or give it a follow-up task. For a Claude session that has a name, prefer your own SendMessage tool to that name: it reaches the agent between tool calls without typing over the user. This tool refuses while the agent is mid-turn or the user typed in that tab in the last 10 seconds, unless force is set. A one-line slash command (e.g. /compact) is typed so that it runs; use close_session rather than /exit.",
+    inputSchema: schema({
+      session_id: str("Session id from list_sessions"),
+      text: str("What to send"),
+      force: { type: "boolean", description: "Send even while the agent is working or the user is typing" },
+    }, ["session_id", "text"]),
     run: async (args) => {
-      const session = listSessions().find((s) => s.session_id === args.session_id);
+      const session = liveSession({ session_id: args.session_id });
       if (!session?.term_id) throw new Error("That session is not running in a deck terminal");
+      if (!args.force) {
+        if (BUSY.has(session.status)) throw new Error(`Not sent: the session is ${session.status}. ${session.name ? `Use SendMessage to "${session.name}", or retry` : "Retry"} when list_sessions shows it idle.`);
+        if (userTypedWithin(session.term_id, TYPING_GUARD_MS)) throw new Error("Not sent: the user typed in that tab in the last 10 seconds. Retry shortly.");
+      }
       sendToTerm(session.term_id, String(args.text));
       return { ok: true, term_id: session.term_id };
     },
@@ -92,15 +128,31 @@ const tools: Tool[] = [
       agent: { type: "string", enum: ["claude", "codex"], description: "Defaults to the user's default agent" },
       issue_key: str("Board issue key to link the session to"),
       group: str("Tab group to file the new tab under, by name; made if missing"),
+      name: str("Session name (Claude only), so you can reach the agent with SendMessage; also the tab title"),
+      wait_seconds: { type: "integer", description: "How long to wait for the agent to report in, default 30; 0 returns at once" },
     }, ["prompt"]),
     run: async (args) => {
       const cwd = args.cwd ? String(args.cwd) : args.repo ? checkoutFor(String(args.repo)) : undefined;
       if (!cwd) throw new Error(`No local checkout found for ${String(args.repo ?? "(no repo given)")}; see list_repos`);
       const agent = (args.agent as Agent | undefined) ?? getSettings().defaultAgent;
-      const meta = await createTerm({ cwd, agent, prompt: String(args.prompt), issueKey: args.issue_key ? String(args.issue_key) : undefined });
-      if (!args.group) return { term_id: meta.id, cwd, agent };
-      const { group } = await fileTermInGroup(meta.id, String(args.group));
-      return { term_id: meta.id, cwd, agent, group };
+      const prompt = String(args.prompt);
+      const key = startKey(cwd, prompt);
+      const earlier = recentStarts.get(key);
+      if (earlier && Date.now() - earlier.at < DEDUPE_MS) {
+        const running = listSessions().find((s) => s.term_id === earlier.termId && s.status !== "ended");
+        if (running) return { term_id: earlier.termId, cwd, agent, deduped: true, status: running.session_id.startsWith("pending:") ? "starting" : running.status, note: "The same job is already open in this tab; not starting a second one. If it is stuck, ping the user rather than relaunching." };
+      }
+      const meta = await createTerm({ cwd, agent, prompt, name: args.name ? String(args.name) : undefined, closeOnExit: true, issueKey: args.issue_key ? String(args.issue_key) : undefined });
+      recentStarts.set(key, { termId: meta.id, at: Date.now() });
+      const group = args.group ? (await fileTermInGroup(meta.id, String(args.group))).group : undefined;
+      const wait = args.wait_seconds === undefined ? 30 : Math.max(0, Math.min(120, Number(args.wait_seconds) || 0));
+      const session = wait ? await waitForStart(meta.id, wait) : undefined;
+      return {
+        term_id: meta.id, cwd, agent, group, name: args.name ?? undefined,
+        started: wait ? Boolean(session) : undefined,
+        session_id: session?.session_id,
+        ...(wait && !session ? { note: `The agent has not reported in after ${wait}s; it may be stuck on a trust, login or update prompt. Ping the user with ping_session instead of starting it again.` } : {}),
+      };
     },
   },
   {
@@ -128,6 +180,24 @@ const tools: Tool[] = [
       const termId = args.term_id ? String(args.term_id) : listSessions().find((s) => s.session_id === args.session_id)?.term_id;
       if (!termId) throw new Error(args.session_id ? "That session is not running in a deck terminal" : "Give session_id or term_id");
       return { term_id: termId, cleared: unpingTerm(termId) };
+    },
+  },
+  {
+    name: "close_session",
+    description: "Close a deck tab and end the agent in it. Use when a worker is finished, superseded or a duplicate; never type /exit, which leaves a shell behind. Refuses while the agent is working or waiting on the user unless force is set. Give session_id or term_id.",
+    inputSchema: schema({
+      session_id: str("Session id from list_sessions"),
+      term_id: str("Terminal id, as start_agent returns"),
+      force: { type: "boolean", description: "Close even while the agent is working or waiting on the user" },
+    }),
+    run: async (args) => {
+      if (!args.session_id && !args.term_id) throw new Error("Give session_id or term_id");
+      const session = liveSession(args);
+      const termId = session?.term_id ?? (args.term_id ? String(args.term_id) : undefined);
+      if (!termId) throw new Error("That session is not running in a deck terminal");
+      if (session && BUSY.has(session.status) && !args.force) throw new Error(`Not closed: the session is ${session.status}. Read it first, or pass force.`);
+      killTerm(termId);
+      return { term_id: termId, closed: true };
     },
   },
   {

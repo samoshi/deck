@@ -9,6 +9,8 @@ describe("agent commands", () => {
   it("resumes each provider using its own CLI syntax and raw id", () => {
     expect(agentCommand({ agent: "codex", sessionId: "codex:abc" })).toBe("codex resume 'abc'");
     expect(agentCommand({ sessionId: "abc" })).toBe("claude --resume 'abc'");
+    expect(agentCommand({ prompt: "go", name: "app-7" })).toBe("claude --name 'app-7' -- 'go'");
+    expect(agentCommand({ agent: "codex", prompt: "go", name: "app-7" })).toBe("codex -- 'go'");
     expect(sessionAgent(sessionKey("codex", "abc"))).toBe("codex");
   });
   it.skipIf(process.platform === "win32")("passes multiline prompts literally through a real shell", () => {

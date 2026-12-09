@@ -88,16 +88,18 @@ export interface TermCreateOptions extends AgentLaunch {
   layer?: string;
   /** Group within that layer, when the tab is being opened inside one. */
   group?: string;
+  /** Close the tab when the agent exits instead of dropping to a shell. */
+  closeOnExit?: boolean;
 }
 
 function spawnRequest(opts: TermCreateOptions): SpawnRequest {
   const agent = opts.agent ?? (opts.sessionId ? sessionAgent(opts.sessionId) : opts.prompt ? getSettings().defaultAgent : undefined);
   const sessionId = opts.sessionId && agent ? sessionKey(agent, opts.sessionId) : opts.sessionId;
-  const command = agent ? agentCommand({ agent, sessionId, prompt: opts.prompt }) : opts.command;
+  const command = agent ? agentCommand({ agent, sessionId, prompt: opts.prompt, name: opts.name }) : opts.command;
   return {
     shell: userShell,
     // The tab drops back to the prompt when the command exits.
-    args: shellArgs(agent && command && getSettings().updateAgentsOnLaunch && !isWindows ? `${agentUpdateCommand(agent, app.getPath("userData"))}; ${command}` : command),
+    args: shellArgs(agent && command && getSettings().updateAgentsOnLaunch && !isWindows ? `${agentUpdateCommand(agent, app.getPath("userData"))}; ${command}` : command, { keepShell: !opts.closeOnExit }),
     cwd: startCwd(opts.cwd),
     env: {
       ...terminalEnv(process.env),
@@ -367,18 +369,14 @@ export async function startPtyHost(): Promise<void> {
   ipcMain.handle("term:attach", (event, id: string) => client!.attach(id, event.sender));
   ipcMain.on("term:input", (_e, id: string, data: string) => {
     unpingTerm(id);
+    lastUserInput.set(id, Date.now());
     client!.send({ type: "input", id, data });
   });
   ipcMain.on("term:unping", (_e, id: string) => unpingTerm(id));
   ipcMain.on("term:resize", (_e, id: string, cols: number, rows: number) =>
     client!.send({ type: "resize", id, cols, rows }),
   );
-  ipcMain.on("term:kill", (_e, id: string) => {
-    endTermSessions(id);
-    client!.send({ type: "kill", id });
-    recordClose(id);
-    schedulePrune();
-  });
+  ipcMain.on("term:kill", (_e, id: string) => killTerm(id));
   // The terminal keeps running; it just lists under the other workspace from
   // now on, its sessions with it.
   ipcMain.on("term:workspace", (_e, id: string, workspace: string) => {
@@ -423,8 +421,6 @@ export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta
   return meta;
 }
 
-/** Types into a terminal as one bracketed paste, then submits; agents fold a
- *  trailing newline into pasted text, so Enter has to be its own keystroke. */
 // Held until clicked or closed: macOS drops the click of a notification
 // that has been garbage collected.
 const pingNotices = new Set<Notification>();
@@ -474,9 +470,31 @@ export async function fileTermInGroup(termId: string, name: string): Promise<{ t
   return { term_id: termId, group: group && name.trim() };
 }
 
+const lastUserInput = new Map<string, number>();
+
+/** Whether the user typed into the terminal within the last `ms`, so an
+ *  agent's message would land in their half-written line. */
+export function userTypedWithin(id: string, ms: number): boolean {
+  return Date.now() - (lastUserInput.get(id) ?? 0) < ms;
+}
+
+/** Types into a terminal as one bracketed paste, then submits; agents fold a
+ *  trailing newline into pasted text, so Enter has to be its own keystroke.
+ *  A one-line slash command is typed plainly: pasted, it is sent as a message
+ *  and never runs. */
 export function sendToTerm(id: string, text: string): void {
-  client!.send({ type: "input", id, data: `\x1b[200~${text}\x1b[201~` });
+  const command = /^\/\S[^\n]*$/.test(text);
+  client!.send({ type: "input", id, data: command ? text : `\x1b[200~${text}\x1b[201~` });
   setTimeout(() => client!.send({ type: "input", id, data: "\r" }), 200);
+}
+
+/** Ends a terminal and its process; the exit event closes the tab everywhere. */
+export function killTerm(id: string): void {
+  endTermSessions(id);
+  lastUserInput.delete(id);
+  client!.send({ type: "kill", id });
+  recordClose(id);
+  schedulePrune();
 }
 
 /** Packaged quit takes the shells along; in dev they stay for the restart. */
