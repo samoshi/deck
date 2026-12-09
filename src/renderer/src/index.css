@@ -365,8 +365,11 @@ button:focus-visible { outline: 1px solid var(--color-mut); outline-offset: 2px;
 .focus-mode .workbench-chrome { display: none; }
 [data-display-mode="presentation"] .xterm { letter-spacing: 0; }
 
-@media (max-width: 1100px) {
-  .terminal-side-panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 35; box-shadow: -12px 0 36px #0008; }
+/* A side panel (canvas, files, changes) floats over the terminal when the
+   terminal's own room is narrow: a small window, or one half of Split. */
+.terminal-root { container-type: inline-size; }
+@container (max-width: 1100px) {
+  .terminal-side-panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 35; max-width: 100%; background: var(--color-panel); box-shadow: -12px 0 36px #0008; }
 }
 [data-display-mode="presentation"] .xterm-screen { margin-top: 12px; }
 

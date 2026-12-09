@@ -96,3 +96,20 @@ describe("manager sessions", () => {
     expect(printed[printed.indexOf("--allowedTools") + 1]).toBe("mcp__deck");
   });
 });
+
+describe("what reads as the user's own words", () => {
+  it("shows a finished background task as a notice, not a prompt", () => {
+    const event = recordActivity({ hook_event_name: "UserPromptSubmit", prompt: "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"Wait for the workers\" completed (exit code 0)</summary>\n</task-notification>" }, "7");
+    expect(event).toMatchObject({ kind: "notice", title: 'Background task finished: Background command "Wait for the workers" completed (exit code 0)' });
+  });
+
+  it("drops the wrapper around pasted text", () => {
+    const event = recordActivity({ hook_event_name: "UserPromptSubmit", prompt: '<pasted_content id="27d2">\n# Unasked brief\n</pasted_content>\nbuild it' }, "7");
+    expect(event?.title).toBe("# Unasked brief\nbuild it");
+  });
+
+  it("names skill and tool-search calls", () => {
+    expect(recordActivity({ hook_event_name: "PreToolUse", tool_name: "Skill", tool_input: { skill: "deck-canvas" } }, "7")?.title).toBe("Use the deck-canvas skill");
+    expect(recordActivity({ hook_event_name: "PreToolUse", tool_name: "ToolSearch", tool_input: { query: "select:Monitor" } }, "7")?.title).toBe("Load tools: select:Monitor");
+  });
+});

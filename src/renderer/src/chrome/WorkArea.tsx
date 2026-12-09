@@ -32,7 +32,9 @@ export function WorkArea({ visible }: { visible: boolean }) {
 
   return (
     <div ref={box} data-work-mode={mode} className={`${visible ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 ${claudeMode ? "flex-col-reverse" : "flex-row"}`}>
-      <div className={`flex min-h-0 min-w-0 ${mode === "sam" ? "flex-1" : "shrink-0"}`} style={slotStyle}>
+      {/* overflow-hidden: nothing of the terminal side (its canvas panel) may
+          paint over the Claude view next to it. */}
+      <div className={`relative flex min-h-0 min-w-0 overflow-hidden ${mode === "sam" ? "flex-1" : "shrink-0"}`} style={slotStyle}>
         <TerminalView visible={terminalShown} />
       </div>
       {claudeMode && (

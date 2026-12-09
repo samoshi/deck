@@ -242,7 +242,7 @@ export function TerminalView({ visible }: { visible: boolean }) {
     setTimeout(() => window.deck.term.input(activeId, "\r"), 200);
     setCommand("");
   };
-  return <div className={`relative min-h-0 flex-1 ${visible ? "flex" : "hidden"}`}>
+  return <div className={`terminal-root relative min-h-0 min-w-0 flex-1 ${visible ? "flex" : "hidden"}`}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="workbench-chrome flex h-16 shrink-0 items-center gap-4 border-b border-edge px-4 font-sans">
         <div className="min-w-0 flex-1">

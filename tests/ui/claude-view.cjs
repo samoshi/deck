@@ -38,6 +38,14 @@ module.exports = async ({ run, click, wait, screenshot }) => {
   await click('Split mode');
   await wait(400);
   if (await mode() !== 'split' || !(await claudeView()) || !(await terminalsShown())) throw Error('Split did not show the terminal and the Claude view together');
+  // The terminal's canvas panel stays inside the terminal half: it floats over
+  // the terminal there, and never paints over the Claude view.
+  const shownPanel = `[...document.querySelectorAll('.terminal-side-panel')].find(element => element.offsetWidth > 0)`;
+  if (!(await run(`Boolean(${shownPanel})`))) await click('Drawings the agent posted for this tab (⌘⇧E)');
+  await wait(300);
+  const overlap = await run(`(() => { const panel = ${shownPanel}; const view = document.querySelector('[aria-label="Claude view"]'); if (!panel || !view) return 'missing ' + (!panel ? 'canvas panel' : 'Claude view'); const p = panel.getBoundingClientRect(), v = view.getBoundingClientRect(); return p.right <= v.left + 1 ? 'ok' : 'canvas right ' + Math.round(p.right) + ' > view left ' + Math.round(v.left); })()`);
+  if (overlap !== 'ok') throw Error('Split: ' + overlap);
+  await screenshot('split-view');
   await screenshot('split-view');
 
   await click('Open managers');

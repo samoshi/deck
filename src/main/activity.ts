@@ -81,11 +81,27 @@ function describe(tool: string, input: Record<string, unknown>): { title: string
     case "SendMessage": return { title: `Message ${str(input.to)}` };
     case "TodoWrite": return { title: "Update the todo list" };
     case "AskUserQuestion": return { title: "Ask the user" };
+    case "Skill": return { title: `Use the ${str(input.skill) || str(input.command) || "a"} skill` };
+    case "ToolSearch": return { title: `Load tools: ${firstLine(str(input.query))}` };
     default: {
       const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
       return { title: mcp ? `${mcp[1]}: ${mcp[2].replace(/_/g, " ")}` : tool };
     }
   }
+}
+
+/** "Background task finished: <its summary>" for a task-notification. */
+export function taskNotice(prompt: string): string | undefined {
+  if (!prompt.startsWith("<task-notification>")) return undefined;
+  const field = (name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(prompt)?.[1]?.trim();
+  const summary = field("summary") ?? field("description");
+  const status = field("status");
+  return `Background task ${status && status !== "completed" ? status : "finished"}${summary ? `: ${firstLine(summary)}` : ""}`;
+}
+
+/** A pasted block shows as its text, without the wrapper tags. */
+export function cleanPrompt(prompt: string): string {
+  return prompt.replace(/<\/?pasted_content[^>]*>\n?/g, "").trim();
 }
 
 const firstLine = (text: string) => {
@@ -130,7 +146,15 @@ export function recordActivity(payload: ActivityPayload, termId: string | null):
     case "UserPromptSubmit": {
       const prompt = str(payload.prompt).trim();
       if (!prompt) return undefined;
-      const event: ActivityEvent = { ...base, seq: ++seq, kind: "prompt", title: cap(prompt, 4000) };
+      // Claude Code hands a finished background task back as a "prompt"; it
+      // is news about the work, not something the user typed.
+      const notice = taskNotice(prompt);
+      if (notice) {
+        const event: ActivityEvent = { ...base, seq: ++seq, kind: "notice", title: notice };
+        push(event);
+        return event;
+      }
+      const event: ActivityEvent = { ...base, seq: ++seq, kind: "prompt", title: cap(cleanPrompt(prompt), 4000) };
       push(event);
       return event;
     }
