@@ -45,6 +45,7 @@ describe("deck MCP server", () => {
   it("speaks enough MCP for the CLIs: initialize, notifications, ping, tools/list", async () => {
     const init = await handleMcp({ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     expect(init.body).toMatchObject({ id: 0, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "deck" } } });
+    expect((init.body as { result: { instructions: string } }).result.instructions).toContain("close_session");
     expect(await handleMcp({ jsonrpc: "2.0", method: "notifications/initialized" })).toEqual({ status: 202 });
     expect((await handleMcp({ jsonrpc: "2.0", id: 2, method: "ping" })).body).toMatchObject({ result: {} });
     const list = (await handleMcp({ jsonrpc: "2.0", id: 3, method: "tools/list" })).body as { result: { tools: { name: string; inputSchema: { required?: string[] } }[] } };

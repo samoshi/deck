@@ -293,6 +293,18 @@ export function boardProjects(): string[] {
   return [...new Set((getBoardCache()?.issues ?? []).map((i) => /^(.+?)[-#]\d+$/.exec(i.key)?.[1] ?? i.key))];
 }
 
+// What goes wrong when one agent runs others: it does the work itself, sends
+// over the user's typing, relaunches stuck tabs and leaves finished ones open.
+export const COORDINATOR_RULES = [
+  "When you coordinate other agents through deck:",
+  "- Delegate and wait. Hand each worker one job with its goal, the files it owns, what done looks like and where to write its result; do not do the work yourself while workers run.",
+  "- Start with 3 to 5 workers. Each one costs a full session; give two workers the same files only in separate worktrees.",
+  "- Name each worker in start_agent and reach it with your SendMessage tool by that name; send_to_session is the fallback and refuses while the worker is busy or the user is typing.",
+  "- A start_agent that reports started: false is stuck on a prompt in its tab: ping_session the user, never start it again.",
+  "- Close every worker you started once it is done or superseded, with close_session; never type /exit.",
+  "- Workers ask you, not the user; only you bring a question to the user, with ping_session when they need to act in a tab.",
+].join("\n");
+
 export interface JsonRpc {
   jsonrpc: "2.0";
   id?: number | string | null;
@@ -314,6 +326,7 @@ export async function handleMcp(message: JsonRpc, available: Tool[] = tools): Pr
         protocolVersion: (message.params?.protocolVersion as string | undefined) ?? "2025-03-26",
         capabilities: { tools: {} },
         serverInfo: { name: "deck", version: "1" },
+        instructions: COORDINATOR_RULES,
       });
     case "ping":
       return reply({});
