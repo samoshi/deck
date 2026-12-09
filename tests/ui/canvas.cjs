@@ -57,8 +57,74 @@ module.exports = async ({ window, run, click, wait, screenshot }) => {
   if ((await panel()).includes('Sketch')) throw Error('Close did not hide the canvas panel');
   await click('Drawings the agent posted for this tab (⌘⇧E)');
   if ((await tabs()).length !== 3) throw Error('The footer button did not reopen the canvas with its tabs');
-  await click('Clear the canvas');
+  await click("Clear the canvas: this tab's board and every attachment");
   if (!(await panel()).includes('Nothing here yet')) throw Error('Clear did not empty the canvas');
   await screenshot('canvas-empty');
+  await click('Close (⌘⇧E)');
+
+  // The board: a task landing for the person opens the panel on the work view,
+  // a tick reaches the agent, a repost keeps the tick, a new attachment does
+  // not take the view, and a link chip jumps to its item.
+  const at = Date.now();
+  const item = (id, kind, text, extra = {}) => ({ id, kind, owner: kind === 'task' || kind === 'decision' ? 'user' : 'agent', text, status: 'open', order: 0, rev: 1, createdAt: at, updatedAt: at, updatedBy: 'agent', ...extra });
+  const items = [
+    item('t1', 'task', 'Rebuild the app'),
+    item('t1a', 'task', '', { parent: 't1', action: { type: 'run', value: 'npm run build' } }),
+    item('t2', 'task', 'Open the [deploy job](https://jenkins.example/job/deploy) and press Build', { reply: 'screenshot', see: ['d1'] }),
+    item('d1', 'decision', 'Deploy now or after review?', { options: ['now', 'after review'] }),
+    item('read', 'step', 'Read the middleware', { status: 'done' }),
+    item('fix', 'step', 'Patch the redirect check', { status: 'doing' }),
+    item('f1', 'finding', 'The redirect drops the query string'),
+  ].map((it, order) => ({ ...it, order }));
+  const postBoard = async (board) => { window.webContents.send('test:board', '1', { state: 'working', updatedAt: at, agentAt: at, ...board }); await wait(250); };
+  await postBoard({ title: 'Fix the login redirect', now: 'Reading the auth middleware', waiting: 'your screenshot on 2', items });
+  const text = await panel();
+  for (const want of ['Claude: Reading the auth middleware', 'Waiting: your screenshot on 2', 'YOU', '0 of 2 done', 'Rebuild the app', 'npm run build', 'deploy job', 'Deploy now or after review?', 'CLAUDE', 'plan 1 of 2', 'FINDINGS']) {
+    if (!text.includes(want)) throw Error(`The board did not show "${want}": ${text}`);
+  }
+  if (text.indexOf('Rebuild the app') > text.indexOf('Patch the redirect check')) throw Error('The person\'s tasks did not come before the agent\'s plan');
+  await screenshot('canvas-board');
+
+  // A mis-tap: tick, Undo inside the grace window, and the agent hears nothing.
+  const events = () => run(`window.deck.boardEvents()`);
+  await run(`document.querySelector('[aria-label="Tick 1 Rebuild the app"]').click()`);
+  await wait(150);
+  if (!(await panel()).includes('Undo')) throw Error('A fresh tick did not offer an undo');
+  await screenshot('canvas-board-undo');
+  await click('Undo');
+  await wait(1700);
+  if ((await events()).length) throw Error('An undone tick still reached the agent: ' + JSON.stringify(await events()));
+  await run(`document.querySelector('[aria-label="Tick 1 Rebuild the app"]').click()`);
+  await wait(1700);
+  if (JSON.stringify((await events()).map(e => [e.itemId, e.type])) !== '[["t1","tick"]]') throw Error('Ticking a task did not reach the agent: ' + JSON.stringify(await events()));
+  if (!(await panel()).includes('Done: 1 Rebuild the app')) throw Error('A ticked task did not fold into the done line');
+  await click('after review');
+  if (!(await panel()).includes('after review') || !(await events()).some(e => e.type === 'answer' && e.value === 'after review')) throw Error('Answering a decision did not reach the agent');
+
+  // The agent reposts from its own copy; the mock keeps the person's fields like the store does.
+  const current = await run(`window.deck.canvas.board('1')`);
+  await postBoard({ ...current, now: 'Patching', items: current.items.map(it => it.id === 'fix' ? { ...it, status: 'done' } : it) });
+  if (!(await panel()).includes('Done: 1 Rebuild the app') || !(await panel()).includes('Claude: Patching')) throw Error('A repost lost the tick or the now line');
+
+  window.webContents.send('test:board', '2', { state: 'idle', updatedAt: at, agentAt: at, items: [item('w1', 'task', 'Approve the worker plan')] });
+  await wait(250);
+  if (!(await panel()).includes('Approve the worker plan')) throw Error('A task from another tab did not show on the shared list');
+  await screenshot('canvas-board-shared');
+
+  await post('1', frame('mermaid', 'Flow', 'flowchart TB\n A --> B'));
+  if (!(await panel()).includes('Patching')) throw Error('A new attachment took the view from the board');
+  if (!(await run(`Boolean(document.querySelector('.terminal-side-panel [aria-label=new]'))`))) throw Error('A new attachment was not marked new');
+  await click('see d1');
+  await click('Flow');
+  if (await run(`Boolean(document.querySelector('.terminal-side-panel [aria-label=new]'))`)) throw Error('Viewing an attachment did not clear its new mark');
+  await click('Pin Flow');
+  if (!(await run(`Boolean(document.querySelector('.terminal-side-panel [aria-label="Unpin Flow"]'))`))) throw Error('Pinning a tab did not stick');
+  await click('Work');
+  await screenshot('canvas-board-ticked');
+
+  await run(`(() => { window.beforeReply = document.activeElement; const box = document.querySelector('[aria-label="Reply to t2"]'); box.focus(); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(box, 'build 42 green'); box.dispatchEvent(new Event('input', { bubbles: true })); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); window.beforeReply?.focus(); })()`);
+  await wait(200);
+  if (!(await events()).some(e => e.type === 'reply' && e.text === 'build 42 green') || !(await panel()).includes('Sent "build 42 green"')) throw Error('A typed reply did not reach the agent');
+  await click("Clear the canvas: this tab's board and every attachment");
   await click('Close (⌘⇧E)');
 };

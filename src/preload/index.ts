@@ -30,6 +30,7 @@ import type { ReviewDraft, ReviewPr } from "../main/review.js";
 import type { PrInbox } from "../main/prInbox.js";
 import type { AgentSession } from "../main/sessions.js";
 import type { CanvasFrame } from "../main/canvas.js";
+import type { Board, BoardItem } from "../main/canvasBoard.js";
 import type { DeckSettings, RememberedTab } from "../shared/settings.js";
 
 const api = {
@@ -244,6 +245,26 @@ const api = {
       const listener = (_e: unknown, termId: string, frames: CanvasFrame[]) => cb(termId, frames);
       ipcRenderer.on("canvas:changed", listener);
       return () => ipcRenderer.removeListener("canvas:changed", listener);
+    },
+    /** The shared board of this terminal: the agent's plan and the person's tasks. */
+    board: (termId: string): Promise<Board> => ipcRenderer.invoke("canvas:board", termId),
+    tick: (termId: string, id: string): Promise<Board> => ipcRenderer.invoke("canvas:tick", termId, id),
+    answer: (termId: string, id: string, answer: string): Promise<Board> => ipcRenderer.invoke("canvas:answer", termId, id, answer),
+    dismiss: (termId: string, id: string): Promise<Board> => ipcRenderer.invoke("canvas:dismiss", termId, id),
+    reply: (termId: string, id: string, reply: { text?: string; image?: Uint8Array; ext?: string }): Promise<Board> => ipcRenderer.invoke("canvas:reply", termId, id, reply),
+    pin: (termId: string, id: string, pinned: boolean): Promise<CanvasFrame[]> => ipcRenderer.invoke("canvas:pin", termId, id, pinned),
+    viewed: (termId: string, id: string): Promise<CanvasFrame[]> => ipcRenderer.invoke("canvas:viewed", termId, id),
+    /** The person's open tasks and decisions of every terminal. */
+    userItems: (): Promise<BoardItem[]> => ipcRenderer.invoke("canvas:userItems"),
+    onUserItemsChanged: (cb: (items: BoardItem[]) => void): (() => void) => {
+      const listener = (_e: unknown, items: BoardItem[]) => cb(items);
+      ipcRenderer.on("canvas:userItemsChanged", listener);
+      return () => ipcRenderer.removeListener("canvas:userItemsChanged", listener);
+    },
+    onBoardChanged: (cb: (termId: string, board: Board) => void): (() => void) => {
+      const listener = (_e: unknown, termId: string, board: Board) => cb(termId, board);
+      ipcRenderer.on("canvas:boardChanged", listener);
+      return () => ipcRenderer.removeListener("canvas:boardChanged", listener);
     },
   },
   hotkey: {

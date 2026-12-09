@@ -108,12 +108,14 @@ import {
   syncBoardIfStale,
 } from "./board/board.js";
 import { listSessions, onSessionsChanged, removeSession } from "./sessions.js";
-import { clearFrames, getFrames, onCanvasChanged, removeFrame, toggleTask, updateFrame } from "./canvas.js";
+import { clearFrames, getFrames, markViewed, onCanvasChanged, pinFrame, removeFrame, toggleTask, updateFrame } from "./canvas.js";
+import { answerItem, clearBoard, dismissItem, getBoard, getUserItems, onBoardChanged as onCanvasBoardChanged, onUserItemsChanged, replyItem, tickItem } from "./canvasBoard.js";
 import { invalidateSessionPullRequests, sessionPullRequests } from "./sessionPrs.js";
 import { registerCustomButtons } from "./customButtons.js";
 import { getSettings, updateSettings } from "./settings.js";
 import { titleFor } from "./titles.js";
 import { onLiveChanged, rendererIndex, startLiveReload } from "./liveReload.js";
+import { guardLinks } from "./links.js";
 import { forgetHistory, listHistory, markReopened, noteSessions, setFocus, takeLastClosed } from "./history.js";
 import { isMac } from "../shared/platform.js";
 
@@ -246,10 +248,6 @@ function createWindow(role: WindowRole, from?: BrowserWindow, set: string = role
     if (sibling) wins.set(role, sibling);
     else wins.delete(role);
   });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
-    return { action: "deny" };
-  });
 
   if (process.env.ELECTRON_RENDERER_URL) {
     win.loadURL(process.env.ELECTRON_RENDERER_URL);
@@ -368,6 +366,15 @@ function createTray(): void {
   tray.setToolTip("Deck");
   tray.on("click", () => toggleWindow("manual"));
 }
+
+// Every web contents deck makes (windows, and the frames inside them) hands
+// links to the default browser; see links.ts.
+app.on("web-contents-created", (_event, contents) => {
+  guardLinks(contents, () => process.env.ELECTRON_RENDERER_URL ?? "file://", (url) => {
+    console.log(`[links] open ${url}`);
+    return shell.openExternal(url);
+  });
+});
 
 app.whenReady().then(async () => {
   app.dock?.setIcon(nativeImage.createFromPath(devIcon ?? appIcon));
@@ -488,7 +495,29 @@ app.whenReady().then(async () => {
     broadcast("review:drafts", repo, number, drafts),
   );
   ipcMain.handle("canvas:get", (_e, termId: string) => getFrames(termId));
-  ipcMain.handle("canvas:clear", (_e, termId: string) => clearFrames(termId));
+  ipcMain.handle("canvas:pin", (_e, termId: string, id: string, pinned: boolean) => pinFrame(termId, id, pinned) ?? getFrames(termId));
+  ipcMain.handle("canvas:viewed", (_e, termId: string, id: string) => markViewed(termId, id) ?? getFrames(termId));
+  ipcMain.handle("canvas:userItems", () => getUserItems());
+  ipcMain.handle("canvas:clear", (_e, termId: string) => { clearBoard(termId); return clearFrames(termId); });
+  ipcMain.handle("canvas:board", (_e, termId: string) => getBoard(termId));
+  ipcMain.handle("canvas:tick", (_e, termId: string, id: string) => tickItem(termId, id) ?? getBoard(termId));
+  ipcMain.handle("canvas:answer", (_e, termId: string, id: string, answer: string) => answerItem(termId, id, answer) ?? getBoard(termId));
+  ipcMain.handle("canvas:dismiss", (_e, termId: string, id: string) => dismissItem(termId, id) ?? getBoard(termId));
+  // A pasted screenshot is saved to a file the agent can open, and the agent
+  // gets the path with the reply.
+  ipcMain.handle("canvas:reply", (_e, termId: string, id: string, reply: { text?: string; image?: Uint8Array; ext?: string }) => {
+    let file: string | undefined;
+    if (reply.image?.byteLength) {
+      const dir = path.join(app.getPath("userData"), "canvas-replies");
+      fs.mkdirSync(dir, { recursive: true });
+      const ext = /^(png|jpe?g|gif|webp)$/.test(reply.ext ?? "") ? reply.ext : "png";
+      file = path.join(dir, `${id.replace(/[^\w.-]/g, "_")}-${Date.now()}.${ext}`);
+      fs.writeFileSync(file, Buffer.from(reply.image));
+    }
+    return replyItem(termId, id, { text: reply.text, file }) ?? getBoard(termId);
+  });
+  onCanvasBoardChanged((termId, board) => broadcast("canvas:boardChanged", termId, board));
+  onUserItemsChanged((items) => broadcast("canvas:userItemsChanged", items));
   ipcMain.handle("canvas:remove", (_e, termId: string, id: string) => removeFrame(termId, id));
   ipcMain.handle("canvas:toggleTask", (_e, termId: string, id: string, line: number) => {
     const frame = getFrames(termId).find((frame) => frame.id === id);
