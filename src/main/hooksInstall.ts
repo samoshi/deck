@@ -14,6 +14,8 @@ const CLAUDE_EVENTS = [
   "SessionStart",
   "UserPromptSubmit",
   "Notification",
+  // Pre as well as post, so the Claude view shows a call while it runs.
+  "PreToolUse",
   "PostToolUse",
   "Stop",
   "SessionEnd",

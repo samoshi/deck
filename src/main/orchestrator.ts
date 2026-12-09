@@ -8,6 +8,8 @@ import { boardProvider } from "./board/provider.js";
 import { attentionReasons, getPrInbox, prsAwaitingReview, refreshPrInbox, type InboxPr } from "./prInbox.js";
 import { listRepos } from "./providers.js";
 import { announcePing, createTerm, fileTermInGroup, killTerm, sendToTerm, userTypedWithin } from "./pty.js";
+import { isManager, recordParent } from "./activity.js";
+import { managerGroup } from "./managers.js";
 import { getSettings } from "./settings.js";
 import { listSessions, pingSession, unpingTerm, type AgentSession } from "./sessions.js";
 
@@ -21,7 +23,9 @@ export interface Tool {
   name: string;
   description: string;
   inputSchema: Json;
-  run: (args: Json) => Promise<unknown>;
+  /** caller: the deck tab whose agent called, when it reached deck through
+   *  its own MCP address (a manager does; see managers.ts). */
+  run: (args: Json, context: { caller?: string }) => Promise<unknown>;
 }
 
 export const str = (description: string) => ({ type: "string", description });
@@ -131,8 +135,8 @@ const tools: Tool[] = [
       name: str("Session name (Claude only), so you can reach the agent with SendMessage; also the tab title"),
       wait_seconds: { type: "integer", description: "How long to wait for the agent to report in, default 30; 0 returns at once" },
     }, ["prompt"]),
-    run: async (args) => {
-      const cwd = args.cwd ? String(args.cwd) : args.repo ? checkoutFor(String(args.repo)) : undefined;
+    run: async (args, { caller }) => {
+      const cwd = args.cwd ? String(args.cwd) : args.repo ? checkoutFor(String(args.repo)) : caller ? listSessions().find((s) => s.term_id === caller)?.cwd : undefined;
       if (!cwd) throw new Error(`No local checkout found for ${String(args.repo ?? "(no repo given)")}; see list_repos`);
       const agent = (args.agent as Agent | undefined) ?? getSettings().defaultAgent;
       const prompt = String(args.prompt);
@@ -144,7 +148,11 @@ const tools: Tool[] = [
       }
       const meta = await createTerm({ cwd, agent, prompt, name: args.name ? String(args.name) : undefined, closeOnExit: true, issueKey: args.issue_key ? String(args.issue_key) : undefined });
       recentStarts.set(key, { termId: meta.id, at: Date.now() });
-      const group = args.group ? (await fileTermInGroup(meta.id, String(args.group))).group : undefined;
+      // A manager's workers hang under it in the Claude view, and land in its
+      // group unless it names another.
+      if (caller) recordParent(meta.id, caller);
+      const groupName = args.group ? String(args.group) : caller && isManager(caller) ? managerGroup(caller) : undefined;
+      const group = groupName ? (await fileTermInGroup(meta.id, groupName)).group : undefined;
       const wait = args.wait_seconds === undefined ? 30 : Math.max(0, Math.min(120, Number(args.wait_seconds) || 0));
       const session = wait ? await waitForStart(meta.id, wait) : undefined;
       return {
@@ -316,7 +324,7 @@ type RpcResponse = { status: number; body?: unknown };
 
 /** Handles one MCP request; notifications get 202 with no body. The tool set
  *  defaults to the orchestrator's; the PR review assistant serves its own. */
-export async function handleMcp(message: JsonRpc, available: Tool[] = tools): Promise<RpcResponse> {
+export async function handleMcp(message: JsonRpc, available: Tool[] = tools, caller?: string): Promise<RpcResponse> {
   const reply = (result: unknown) => ({ status: 200, body: { jsonrpc: "2.0", id: message.id ?? null, result } });
   const fail = (code: number, text: string) => ({ status: 200, body: { jsonrpc: "2.0", id: message.id ?? null, error: { code, message: text } } });
   if (message.method.startsWith("notifications/")) return { status: 202 };
@@ -336,7 +344,7 @@ export async function handleMcp(message: JsonRpc, available: Tool[] = tools): Pr
       const tool = available.find((t) => t.name === message.params?.name);
       if (!tool) return fail(-32602, `Unknown tool ${String(message.params?.name)}`);
       try {
-        const result = await tool.run((message.params?.arguments as Json | undefined) ?? {});
+        const result = await tool.run((message.params?.arguments as Json | undefined) ?? {}, { caller });
         return reply({ content: [{ type: "text", text: JSON.stringify(result, null, 1) }] });
       } catch (error) {
         return reply({ content: [{ type: "text", text: (error as Error).message }], isError: true });

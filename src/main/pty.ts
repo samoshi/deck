@@ -98,7 +98,7 @@ function spawnRequest(opts: TermCreateOptions): SpawnRequest {
   // new one stays a placeholder until its first hook, and the tab reads its
   // id from the command (see the renderer's store).
   const sessionId = launch.sessionId;
-  const command = agent ? agentCommand({ agent, ...launch, prompt: opts.prompt, name: opts.name }) : opts.command;
+  const command = agent ? agentCommand({ agent, ...launch, prompt: opts.prompt, name: opts.name, extraArgs: opts.extraArgs }) : opts.command;
   const cwd = startCwd(opts.cwd);
   // PowerShell cannot run the upgrade line; bash in WSL can.
   const canUpdate = Boolean(agent && command && getSettings().updateAgentsOnLaunch && (!isWindows || viaWsl));

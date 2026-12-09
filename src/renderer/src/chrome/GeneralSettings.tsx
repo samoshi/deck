@@ -1,3 +1,4 @@
+import { BUTTON_PRESETS } from "./customButtons.js";
 import { useEffect, useState } from "react";
 import { isMac } from "../../../shared/platform.js";
 import { askModels, type DeckSettings, type StartCwd } from "../../../shared/settings.js";
@@ -140,7 +141,7 @@ export function GeneralSettings() {
         </Card>
         </div>
 
-        <Card title="Sidebar buttons" description="Your own buttons at the foot of the sidebar. Each runs one command in your login shell; tick Opens a link and the last address the command prints is opened in your browser, so a local tool whose port or token moves is still one click away.">
+        <Card title="Sidebar buttons" description="Your own buttons at the foot of the sidebar. Each runs one command in your login shell; tick In a tab to watch it run (a login that shows a code or waits on the browser), or Opens a link and the last address the command prints is opened in your browser, so a local tool whose port or token moves is still one click away.">
           {settings.customButtons.map((button, index) => {
             const edit = (patch: Partial<typeof button>) => void update({ customButtons: settings.customButtons.map((other, i) => i === index ? { ...other, ...patch } : other) });
             return <div key={button.id} className="flex flex-wrap items-center gap-2 border-t border-edge2 py-2 first:border-t-0">
@@ -148,12 +149,17 @@ export function GeneralSettings() {
               <input aria-label="Button icon" placeholder="Icon" value={button.icon} onChange={(e) => edit({ icon: e.target.value })} className={`w-24 ${control}`} />
               <input aria-label="Button command" placeholder="Command" value={button.command} onChange={(e) => edit({ command: e.target.value })} className={`min-w-40 flex-1 font-mono text-[11px] ${control}`} />
               <Toggle checked={button.opensUrl} onChange={(opensUrl) => edit({ opensUrl })}>Opens a link</Toggle>
+              <Toggle checked={Boolean(button.inTab)} onChange={(inTab) => edit({ inTab })}>In a tab</Toggle>
               <button aria-label={`Remove ${button.label || "button"}`} onClick={() => void update({ customButtons: settings.customButtons.filter((_, i) => i !== index) })}
                 className="text-[11px] text-mut hover:text-red">Remove</button>
             </div>;
           })}
           <button onClick={() => void update({ customButtons: [...settings.customButtons, { id: `button-${Date.now().toString(36)}`, label: "New button", icon: "dot", command: "", opensUrl: false }] })}
             className="mt-2 text-[11px] text-mut hover:text-ink">Add a button</button>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-dim">Presets:
+            {BUTTON_PRESETS.map((preset) => <button key={preset.label} aria-label={`Add the ${preset.label} button`} onClick={() => void update({ customButtons: [...settings.customButtons, { ...preset, id: `button-${Date.now().toString(36)}` }] })}
+              className="rounded border border-edge2 px-2 py-0.5 text-mut hover:border-edge3 hover:text-ink">{preset.label}</button>)}
+          </div>
         </Card>
 
         <Card title="Auto-fix my pull requests" description="Start an agent automatically when one of my PRs breaks.">

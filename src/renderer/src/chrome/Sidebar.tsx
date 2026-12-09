@@ -1,3 +1,4 @@
+import { runCustomButton } from "./customButtons.js";
 import { useEffect, useRef, useState } from "react";
 import { formatChord, primaryHint, resolveKeybinds } from "../../../shared/keybinds.js";
 import { baseName } from "../../../shared/platform.js";
@@ -667,7 +668,7 @@ export function Sidebar({ view, onView }: { view: View; onView: (view: View) => 
     {sweepOpen && <SessionSweep rows={liveAgentTabs} onClose={() => setSweepOpen(false)} />}
     {(settings?.customButtons ?? []).length > 0 && <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-edge px-2 py-1.5">
       {(settings?.customButtons ?? []).map((button) => <button key={button.id} aria-label={button.label} title={button.command}
-        onClick={async () => { const result = await window.deck.customButton.run(button.id); if (!result.ok) setError(result.error ?? `${button.label} failed`); }}
+        onClick={async () => { const error = await runCustomButton(button, newTab); if (error) setError(error); }}
         className="flex items-center gap-1.5 rounded px-2 py-1 text-[11px] text-mut hover:bg-card hover:text-ink">
         <Icon name={iconName(button.icon)} size={12} />{button.label}
       </button>)}

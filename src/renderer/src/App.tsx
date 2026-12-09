@@ -1,7 +1,9 @@
 import { ExtensionProvider } from "./extensions/ExtensionProvider.js";
 import { DisplayModeProvider, FocusModeBar, useDisplayMode } from "./chrome/DisplayMode.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AgentDock } from "./agents/AgentDock.js";
+import { ManagerDock } from "./agents/ManagerDock.js";
+import { WorkModeProvider } from "./chrome/WorkMode.js";
+import { WorkArea } from "./chrome/WorkArea.js";
 import { AgentPage } from "./agents/AgentPage.js";
 import { ChatProvider } from "./agents/ChatStore.js";
 import { BoardView } from "./board/BoardView.js";
@@ -22,7 +24,6 @@ import { SearchOverlay } from "./search/SearchOverlay.js";
 import { WorktreeClosePrompt } from "./chrome/WorktreeClosePrompt.js";
 import { SearchView } from "./search/SearchView.js";
 import { TabProvider, useTabs } from "./store.js";
-import { TerminalView } from "./terminal/TerminalView.js";
 import { HistoryView } from "./chrome/HistoryView.js";
 import { TipsProvider } from "./tips/TipsProvider.js";
 
@@ -33,7 +34,7 @@ export default function App() {
     <SettingsProvider>
       <DisplayModeProvider>
         <TabProvider>
-          <ExtensionProvider><ChatProvider><TipsProvider><Shell /></TipsProvider></ChatProvider></ExtensionProvider>
+          <ExtensionProvider><ChatProvider><TipsProvider><WorkModeProvider><Shell /></WorkModeProvider></TipsProvider></ChatProvider></ExtensionProvider>
         </TabProvider>
       </DisplayModeProvider>
     </SettingsProvider>
@@ -247,7 +248,7 @@ function Shell() {
       <div className="flex min-h-0 flex-1">
         {sidebarOpen && <div className="workbench-chrome flex min-h-0"><Sidebar view={view} onView={setView} /></div>}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <TerminalView visible={view === "terminal"} />
+          <WorkArea visible={view === "terminal"} />
           {/* The terminal scales its own font; every other page zooms by the same ratio. */}
           <div ref={pageRef} className={`${view === "terminal" ? "hidden" : "flex"} view-enter min-h-0 min-w-0 flex-1 flex-col`} style={{ zoom: mode === "presentation" ? presentationSize / terminalFontSize : 1 }}>
           {view === "search" && (
@@ -266,7 +267,7 @@ function Shell() {
           </div>
         </main>
       </div>
-      {view !== "agent" && <div className="workbench-chrome"><AgentDock onView={setView} /></div>}
+      {view !== "agent" && <div className="workbench-chrome"><ManagerDock onView={setView} /></div>}
       <WorktreeClosePrompt />
       {onboarding && <Onboarding />}
       {shortcutsOpen && (

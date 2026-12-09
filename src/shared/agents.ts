@@ -29,9 +29,11 @@ export interface AgentLaunch {
   newSessionId?: string;
   /** Session name, so a coordinator can address the agent with SendMessage. */
   name?: string;
+  /** Extra arguments, already quoted for the shell (a manager's MCP config). */
+  extraArgs?: string;
 }
 
-export function agentCommand({ agent = "claude", sessionId, newSessionId, prompt, name }: AgentLaunch): string {
+export function agentCommand({ agent = "claude", sessionId, newSessionId, prompt, name, extraArgs }: AgentLaunch): string {
   const parts: string[] = [agent];
   if (name && agent === "claude") parts.push("--name", shellQuote(name));
   if (sessionId) {
@@ -40,6 +42,7 @@ export function agentCommand({ agent = "claude", sessionId, newSessionId, prompt
   } else if (newSessionId && agent === "claude") {
     parts.push("--session-id", shellQuote(newSessionId));
   }
+  if (extraArgs && agent === "claude") parts.push(extraArgs);
   if (prompt) parts.push("--", shellQuote(prompt));
   return parts.join(" ");
 }

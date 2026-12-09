@@ -63,6 +63,7 @@ import {
   setWindowSet,
   startPtyHost,
   stopPtyHost,
+  onTermExit,
 } from "./pty.js";
 import { onServerStatus, retryServer, serverStatus, startServer, stopServer } from "./server.js";
 import {
@@ -109,7 +110,9 @@ import {
   syncBoard,
   syncBoardIfStale,
 } from "./board/board.js";
-import { listSessions, onSessionsChanged, removeSession } from "./sessions.js";
+import { listSessions, onSessionsChanged, removeSession, termPlacement } from "./sessions.js";
+import { activityTree, forgetTerm, listActivity, onActivity, readActivityFile } from "./activity.js";
+import { forgetManager, listManagers, startManager } from "./managers.js";
 import { clearFrames, getFrames, markViewed, onCanvasChanged, pinFrame, removeFrame, toggleTask, updateFrame } from "./canvas.js";
 import { answerItem, clearBoard, dismissItem, getBoard, getUserItems, onBoardChanged as onCanvasBoardChanged, onUserItemsChanged, replyItem, tickItem } from "./canvasBoard.js";
 import { invalidateSessionPullRequests, sessionPullRequests } from "./sessionPrs.js";
@@ -187,6 +190,35 @@ if (app.isPackaged) {
     // no previous instance
   }
   fs.writeFileSync(pidFile, String(process.pid));
+}
+
+// Pop-outs: a view in a window of its own, for a second screen. They show
+// deck's views only, never terminals, so they hold no pty and need no window
+// set; one window per kind, brought forward when asked for again.
+const popouts = new Map<string, BrowserWindow>();
+
+function openPopout(kind: "claude"): void {
+  const open = popouts.get(kind);
+  if (open && !open.isDestroyed()) { open.show(); open.focus(); return; }
+  const win = new BrowserWindow({
+    width: 980,
+    height: 780,
+    minWidth: 420,
+    minHeight: 320,
+    show: false,
+    title: "Deck: Claude view",
+    backgroundColor: "#0c0c0e",
+    ...(isMac
+      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 12 } }
+      : { titleBarStyle: "hidden" as const, titleBarOverlay: { color: "#00000000", symbolColor: "#a1a1aa", height: 36 } }),
+    webPreferences: { preload: path.join(import.meta.dirname, "../preload/index.mjs"), sandbox: false },
+  });
+  popouts.set(kind, win);
+  win.on("ready-to-show", () => win.show());
+  win.on("closed", () => popouts.delete(kind));
+  sendLinksToBrowser(win.webContents);
+  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(`${process.env.ELECTRON_RENDERER_URL}#popout=${kind}`);
+  else void win.loadFile(rendererIndex(), { hash: `popout=${kind}` });
 }
 
 function createWindow(role: WindowRole, from?: BrowserWindow, set: string = role): BrowserWindow {
@@ -442,6 +474,33 @@ app.whenReady().then(async () => {
   ipcMain.handle("history:takeLastClosed", () => takeLastClosed(getSettings().activeWorkspace));
   ipcMain.on("history:reopened", (_e, termId: string) => markReopened(termId));
   ipcMain.handle("sessions:list", () => listSessions());
+  // The Claude view: what each agent tab does, call by call (see activity.ts).
+  onActivity((fresh) => broadcast("activity:changed", fresh));
+  const agentTabs = () => {
+    const groupNames = new Map(getSettings().groups.map((g) => [g.id, g.name]));
+    const byTerm = new Map<string, { termId: string; title: string; status: string; group?: string }>();
+    for (const s of listSessions()) {
+      if (!s.term_id || byTerm.has(s.term_id) || s.status === "ended") continue;
+      const group = termPlacement(s.term_id).group;
+      byTerm.set(s.term_id, { termId: s.term_id, title: s.name || s.title || s.topic || "Agent", status: s.status, group: group ? groupNames.get(group) : undefined });
+    }
+    return [...byTerm.values()];
+  };
+  ipcMain.handle("activity:list", (_e, termId: string | null) => listActivity(termId ?? null));
+  ipcMain.handle("activity:tree", () => activityTree(agentTabs()));
+  ipcMain.handle("activity:readFile", (_e, file: string) => readActivityFile(String(file)));
+  ipcMain.handle("managers:start", (_e, opts: { cwd?: string; prompt?: string; name?: string }) => startManager(opts ?? {}));
+  ipcMain.handle("managers:list", () => listManagers());
+  ipcMain.handle("window:popout", (_e, kind: string) => { if (kind === "claude") openPopout(kind); });
+  // A pop-out has no tabs of its own: picking an agent there brings the main
+  // window forward on that tab.
+  ipcMain.on("window:focusTab", (_e, termId: string) => {
+    const main = wins.get("main");
+    if (!main) return;
+    showWindow("main");
+    main.webContents.send("term:focus", String(termId));
+  });
+  onTermExit((id) => { forgetTerm(id); forgetManager(id); });
   ipcMain.handle("sharing:summary", () => sharingSummary());
   ipcMain.handle("sharing:current", async (_e, cwd?: string) =>
     setCurrentProject(cwd ? await repoRoot(cwd) : undefined));

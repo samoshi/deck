@@ -5,6 +5,8 @@ const paths = {
   sidebar: "M2 2h12v12H2zM6 2v12",
   search: "M7 2a5 5 0 110 10A5 5 0 017 2zM11 11l3 3",
   plus: "M8 3v10M3 8h10",
+  eye: "M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+  popout: "M9 2.5h4.5V7M13.5 2.5L7.5 8.5M11.5 9.5v3.5h-9v-9H6",
   terminal: "M3 4l4 4-4 4M9 12h4",
   grid: "M2 2h4v4H2zM10 2h4v4h-4zM2 10h4v4H2zM10 10h4v4h-4z",
   layers: "M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3",

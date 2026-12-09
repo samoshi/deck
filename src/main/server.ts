@@ -10,6 +10,7 @@ import { ACTION_TYPES, adoptItems, clearBoard, followSession, formatBoard, forma
 import { SERVER_PORT, serverPort, setServerPort } from "./port.js";
 import { portCandidates, superviseServer, type ServerStatus, type Supervisor } from "./serverSupervisor.js";
 import { applyHook, requestReview, type HookPayload } from "./sessions.js";
+import { recordActivity, type ActivityPayload } from "./activity.js";
 
 // deck's local HTTP surface: Claude Code hooks curl into it and deck's own
 // assistants reach their MCP tools through it. Loopback only.
@@ -37,6 +38,7 @@ export function buildApp(): Hono {
     const payload = (await c.req.json().catch(() => ({}))) as HookPayload;
     const term = c.req.header("x-deck-term") || null;
     applyHook(payload, term, c.req.header("x-deck-agent") === "codex" ? "codex" : "claude");
+    recordActivity(payload as ActivityPayload, term);
     if (term) followSession(term, payload.hook_event_name, payload.source);
     return c.json({ ok: true });
   });
@@ -221,6 +223,18 @@ export function buildApp(): Hono {
     return body === undefined ? c.body(null, 202) : c.json(body, status as 200);
   });
   app.get("/api/mcp", (c) => c.body(null, 405));
+
+  // A manager's own address: the same tools, but deck knows which tab calls,
+  // so the workers it starts hang under it. The id comes from the manager's
+  // terminal ($DECK_TERM_ID), and only ties tabs together.
+  app.post("/api/mcp/term/:term", async (c) => {
+    const message = (await c.req.json().catch(() => null)) as JsonRpc | null;
+    if (!message?.method) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+    const { status, body } = await handleMcp(message, undefined, c.req.param("term"));
+    return body === undefined ? c.body(null, 202) : c.json(body, status as 200);
+  });
+  app.get("/api/mcp/term/:term", (c) => c.body(null, 405));
+  app.delete("/api/mcp/term/:term", (c) => c.body(null, 200));
   app.delete("/api/mcp", (c) => c.body(null, 200));
 
   // The review assistant of one PR gets tools bound to that PR, so its draft

@@ -20,6 +20,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('test:enable', (_event, enabled) => { plugin.enabled = enabled; });
   ipcMain.handle('test:save-theme', (_event, input) => { const theme = { ...parseTheme(input), id: 'custom:' + input.id, source: 'Custom' }; customThemes.push(theme); return theme; });
   const window = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, backgroundThrottling: false }, backgroundColor: '#080808' });
+  ipcMain.on('test:activity-fixture', (event) => { event.returnValue = require('./activity-fixture.cjs'); });
   let focusRequests = 0;
   ipcMain.handle('test:focus-window', () => { focusRequests++; });
   const errors = [];
@@ -95,6 +96,7 @@ app.whenReady().then(async () => {
   await screenshot('files');
   await click('Close file explorer');
   await require('./canvas.cjs')({ window, run, click, wait, screenshot });
+  await require('./claude-view.cjs')({ window, run, click, wait, screenshot });
   await click('Zen view');
   if (!(await run(`document.querySelector('[data-display-mode="zen"]') && document.querySelector('aside').offsetWidth === 0`))) throw Error('Zen did not hide chrome');
   if (await visiblePanes() !== 1) throw Error('Zen should focus one pane');

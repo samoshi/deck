@@ -393,6 +393,8 @@ export interface CustomButton {
   icon: string;
   command: string;
   opensUrl: boolean;
+  /** Run it in a new terminal tab, so a login's code and browser wait show. */
+  inTab?: boolean;
 }
 
 export const defaultSettings: DeckSettings = {

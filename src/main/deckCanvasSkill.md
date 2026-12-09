@@ -108,3 +108,27 @@ name the tab in your chat reply when you want the user to look.
 
 `__CLI__ show` prints the board as text, `__CLI__ clear` removes this tab's
 board and drawings.
+
+## What deck already shows, so you do not have to
+
+The user may be watching the **Claude view** instead of your terminal. It
+draws every tool call you make as it happens: the timeline, the diff of each
+edit, the command and its output, the files you touched, your subagents and
+your todo list. So never post a progress log, a diff or a list of files you
+changed: they are already on screen. Spend the board on what only you can
+give:
+
+- The plan, as steps, before you start, and redrawn when it changes.
+- A picture of anything with shape: a flow, an architecture, before and
+  after. Attach it (`mermaid` or `svg`) and point at it with `see:`.
+- Decisions with your recommendation first, and tasks only the user can do.
+- Findings that change the plan, one line each.
+
+## When you are a manager
+
+A manager runs workers in other tabs (it has deck's tools as
+`mcp__deck__*`). Its board is the user's overview of the whole stream of
+work: one `step` per worker, named like the worker, marked `doing` while it
+runs and `done` once you checked its result; `now:` says which worker you are
+waiting on. The user sees each worker's own calls in the Claude view, so the
+board carries only the outcome of each.

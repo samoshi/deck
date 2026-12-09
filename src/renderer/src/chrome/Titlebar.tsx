@@ -1,3 +1,4 @@
+import { WorkModeSwitch } from "./WorkMode.js";
 import { useDisplayMode } from "./DisplayMode.js";
 import { Icon } from "../board/icons.js";
 import { useTabs } from "../store.js";
@@ -38,6 +39,8 @@ export function Titlebar({ onSearch, onSidebar, onView, sidebarOpen }: { onSearc
         <Icon name="search" size={14} /><span className="flex-1 truncate text-left">Search sessions, history, commands…</span><kbd className="text-[10px] text-dim">{formatChord(defaultKeybinds.search)}</kbd>
       </button>
     </div>
+    {/* Who the middle is for: you, Claude, or both side by side. */}
+    <WorkModeSwitch onPick={() => onView("terminal")} />
     {git && <button title="Working-tree changes" onClick={() => { onView("terminal"); terminalAction("changes"); }} className="flex items-center gap-1.5 px-2 text-[11px]"><span className="text-mut">±</span><span className="text-green">+{git.added}</span><span className="text-red">−{git.removed}</span></button>}
     {server && <button role="alert" onClick={() => void window.deck.server.retry()} title={server.detail} aria-label={server.detail} className="flex h-6 items-center gap-1.5 rounded-md bg-red/10 px-2 text-[11px] text-red hover:bg-red/20"><Icon name="dot" size={10} />{server.label}</button>}
     <button onClick={() => setMode("zen")} title={`Zen view (${formatChord(defaultKeybinds.zen)})`} aria-label="Zen view" className="toolbar-button"><Icon name="zen" size={16} /></button>

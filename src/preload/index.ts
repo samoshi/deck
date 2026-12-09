@@ -1,3 +1,4 @@
+import type { ActivityEvent, ActivityNode } from "../shared/activity.js";
 import type { DeckTheme } from "../shared/themes.js";
 import type { DeckPlugin, ExtensionCatalog } from "../shared/extensions.js";
 import type { FileEntry, LocalFile } from "../main/files.js";
@@ -217,6 +218,28 @@ const api = {
     hooksInstalled: (agent: Agent = "claude"): Promise<boolean> => ipcRenderer.invoke("hooks:installed", agent),
     installHooks: (agent: Agent = "claude"): Promise<{ installed: boolean; path: string }> =>
       ipcRenderer.invoke("hooks:install", agent),
+  },
+  /** What agents do, call by call, for the Claude view (main/activity.ts). */
+  activity: {
+    list: (termId: string | null): Promise<ActivityEvent[]> => ipcRenderer.invoke("activity:list", termId),
+    tree: (): Promise<ActivityNode[]> => ipcRenderer.invoke("activity:tree"),
+    readFile: (file: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> => ipcRenderer.invoke("activity:readFile", file),
+    onChanged: (cb: (fresh: ActivityEvent[]) => void): (() => void) => {
+      const listener = (_e: unknown, fresh: ActivityEvent[]) => cb(fresh);
+      ipcRenderer.on("activity:changed", listener);
+      return () => ipcRenderer.removeListener("activity:changed", listener);
+    },
+  },
+  /** Views in windows of their own (see openPopout in main). */
+  popout: {
+    open: (kind: "claude"): Promise<void> => ipcRenderer.invoke("window:popout", kind),
+    /** From a pop-out: bring the main window forward on this tab. */
+    focusTab: (termId: string): void => ipcRenderer.send("window:focusTab", termId),
+  },
+  /** Manager sessions: Claude tabs that run their own group of workers. */
+  managers: {
+    start: (opts: { cwd?: string; prompt?: string; name?: string }): Promise<{ termId: string; group: string }> => ipcRenderer.invoke("managers:start", opts),
+    list: (): Promise<{ termId: string; group: string }[]> => ipcRenderer.invoke("managers:list"),
   },
   ask: {
     /** One turn of the deck conversation; text also streams via onDelta. */
