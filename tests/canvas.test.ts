@@ -6,7 +6,7 @@ vi.mock("../src/main/db.js", () => ({
   kvSet: (key: string, value: unknown) => kv.set(key, JSON.stringify(value)),
 }));
 const canvas = await import("../src/main/canvas.js");
-const { SKILLS } = await import("../src/main/hooksInstall.js");
+const { claudeSkills, CANVAS_CLI } = await import("../src/main/hooksInstall.js");
 
 describe("canvas frames", () => {
   beforeEach(() => kv.clear());
@@ -79,12 +79,55 @@ describe("canvas frames", () => {
     expect(canvas.updateFrame("term-t", parsed.frame.id, "  ")).toBeUndefined();
   });
 
-  it("installs a canvas skill that posts to the canvas endpoint of the terminal's deck", () => {
-    expect(SKILLS["deck-canvas"]).toContain("name: deck-canvas");
-    expect(SKILLS["deck-canvas"]).toContain('/api/canvas?format=markdown');
-    expect(SKILLS["deck-canvas"]).toContain("- [ ]");
-    expect(SKILLS["deck-canvas"]).toContain('-H "x-deck-term: $DECK_TERM_ID"');
-    expect(SKILLS["deck-canvas"]).toContain("${DECK_PORT:-47800}");
-    expect(SKILLS["deck-review"]).toContain("/api/review");
+  it("keeps the person's ticks when an agent reposts a markdown tab under the same title", () => {
+    const add = (title: string, format: string, content: string, at: number) => {
+      const parsed = canvas.parseFrame({ format, title, content }, at);
+      if (!("frame" in parsed)) throw new Error(parsed.error);
+      return canvas.addFrame("term-k", parsed.frame);
+    };
+    add("Todo", "markdown", "- [ ] tokens\n- [ ] toggle\n  - [ ] nested\n1. [ ] remember", 1);
+    canvas.updateFrame("term-k", canvas.getFrames("term-k")[0].id, "- [x] tokens\n- [ ] toggle\n  - [X] nested\n1. [x] remember");
+    const reposted = add("todo", "markdown", "- [ ] tokens\n- [ ] toggle\n  - [ ] nested\n2. [ ] remember \n- [ ] brand new", 2);
+    expect(reposted[0].content).toBe("- [x] tokens\n- [ ] toggle\n  - [x] nested\n2. [x] remember \n- [ ] brand new");
+
+    add("Plain", "code", "- [x] tokens", 3);
+    expect(add("Plain", "code", "- [ ] tokens", 4)[1].content).toBe("- [ ] tokens");
+    expect(add("Plain", "markdown", "- [ ] tokens", 5)[1].content).toBe("- [ ] tokens");
+  });
+
+  it("installs a canvas skill that drives the board through the canvas CLI of the terminal's deck", () => {
+    expect(claudeSkills()["deck-canvas"]).toContain("name: deck-canvas");
+    expect(claudeSkills()["deck-canvas"]).toContain("~/.claude/skills/deck-canvas/canvas wait");
+    expect(claudeSkills()["deck-canvas"]).not.toContain("__CLI__");
+    expect(claudeSkills()["deck-canvas"]).not.toContain("\u2014");
+    expect(CANVAS_CLI).toContain("${DECK_PORT:-47800}");
+    expect(CANVAS_CLI).toContain('-H "x-deck-term: $DECK_TERM_ID"');
+    expect(claudeSkills()["deck-review"]).toContain("/api/review");
+  });
+
+  it("removes one attachment by title, keeps pins, and marks the ones nobody used for a day stale without removing them", () => {
+    const add = (title: string, at: number) => {
+      const parsed = canvas.parseFrame({ format: "markdown", title, content: "x" }, at);
+      if (!("frame" in parsed)) throw new Error(parsed.error);
+      return canvas.addFrame("term-s", parsed.frame);
+    };
+    const day = canvas.STALE_AFTER;
+    add("Handover", 1_000);
+    add("Randy", 2_000);
+    add("Gone", day + 6_000);
+    expect(canvas.removeFrameByTitle("term-s", " gone ")?.map((frame) => frame.title)).toEqual(["Handover", "Randy"]);
+    expect(canvas.removeFrameByTitle("term-s", "nope")).toBeUndefined();
+    const [handover, randy] = canvas.getFrames("term-s");
+    canvas.pinFrame("term-s", handover.id, true);
+    canvas.markViewed("term-s", randy.id, day + 3_000);
+    const later = canvas.getFrames("term-s");
+    expect(later.map((frame) => canvas.isStale(frame, day + 10_000))).toEqual([false, false]);
+    expect(later.map((frame) => canvas.isStale(frame, 3 * day))).toEqual([false, true]);
+    // A repost keeps the pin; eviction past the cap skips pinned tabs.
+    add("Handover", 5_000);
+    expect(canvas.getFrames("term-s")[0].pinned).toBe(true);
+    for (let i = 0; i < canvas.MAX_FRAMES + 2; i++) add(`Tab ${i}`, 10_000 + i);
+    expect(canvas.getFrames("term-s").map((frame) => frame.title)).toContain("Handover");
+    expect(canvas.getFrames("term-s")).toHaveLength(canvas.MAX_FRAMES);
   });
 });

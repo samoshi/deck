@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const openExternal = vi.hoisted(() => vi.fn(async (_url: string) => {}));
 vi.mock("electron", () => ({ shell: { openExternal } }));
 const { isBrowserUrl, opensInBrowser, sendLinksToBrowser } = await import("../src/main/links.js");
+const { withLinksOut } = await import("../src/shared/pageLinks.js");
 
 const DECK = "file:///C:/Users/me/AppData/Local/Programs/Deck/resources/app.asar/out/renderer/index.html";
 
@@ -92,5 +93,14 @@ describe("wiring a window", () => {
     const prevented = navigate({ url: "https://example.com", isMainFrame: true, frame: contents.mainFrame, initiator: contents.mainFrame });
     expect(prevented).toHaveBeenCalled();
     expect(openExternal).toHaveBeenCalledWith("https://example.com");
+  });
+});
+
+describe("pages an agent posts", () => {
+  it("makes a posted page's plain links open a new window", () => {
+    expect(withLinksOut("<html><head><title>x</title></head><body><a href='https://x'>x</a></body></html>")).toBe("<html><head><base target=\"_blank\"><title>x</title></head><body><a href='https://x'>x</a></body></html>");
+    expect(withLinksOut("<p><a href='https://x'>x</a></p>")).toBe("<base target=\"_blank\"><p><a href='https://x'>x</a></p>");
+    expect(withLinksOut("<header>x</header>")).toBe("<base target=\"_blank\"><header>x</header>");
+    expect(withLinksOut("<head><base href='https://y/'></head>")).toBe("<head><base href='https://y/'></head>");
   });
 });

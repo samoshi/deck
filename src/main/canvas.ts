@@ -22,9 +22,13 @@ export interface CanvasFrame {
   createdAt: number;
   /** When the content last changed: a tick, or the agent rewriting it. */
   updatedAt: number;
+  /** Kept however old it gets: a reference the person comes back to. */
+  pinned?: boolean;
+  /** When the person last looked at it. */
+  viewedAt?: number;
 }
 
-/** Tabs kept per terminal; past this the one touched longest ago goes. */
+/** Tabs kept per terminal; past this the unpinned one touched longest ago goes. */
 export const MAX_FRAMES = 12;
 /** One frame's content; past this the post is refused rather than cut. */
 export const MAX_CONTENT = 2_000_000;
@@ -75,17 +79,42 @@ export function parseFrame(input: FrameInput, now = Date.now()): { frame: Canvas
 
 const sameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+const TASK_MARK = /^(\s*(?:[-*+]|\d+[.)])\s+\[)( |x|X)(\])/;
+
+/** Ticks each open task in `next` whose text was ticked in `previous`, so an
+ *  agent reposting its list does not wipe what the person ticked. */
+export function carryTicks(previous: string, next: string): string {
+  const ticked = new Set<string>();
+  for (const line of previous.split("\n")) {
+    const match = TASK_MARK.exec(line);
+    const text = match && line.slice(match[0].length).trim();
+    if (match && match[2] !== " " && text) ticked.add(text);
+  }
+  if (ticked.size === 0) return next;
+  return next
+    .split("\n")
+    .map((line) => {
+      const match = TASK_MARK.exec(line);
+      return match && match[2] === " " && ticked.has(line.slice(match[0].length).trim()) ? `${match[1]}x${match[3]}${line.slice(match[0].length)}` : line;
+    })
+    .join("\n");
+}
+
 /** Adds a tab, or replaces the content of the tab that already carries the
- *  title, which keeps its id, its place and its first spelling. */
+ *  title, which keeps its id, its place, its first spelling and, for
+ *  markdown, the person's ticks. */
 export function addFrame(termId: string, frame: CanvasFrame): CanvasFrame[] {
   const frames = getFrames(termId);
   const existing = frames.find((other) => sameTitle(other.title, frame.title));
   if (existing) {
-    return save(termId, frames.map((other) => (other === existing ? { ...frame, id: existing.id, title: existing.title, createdAt: existing.createdAt } : other)));
+    const content = frame.format === "markdown" && existing.format === "markdown" ? carryTicks(existing.content, frame.content) : frame.content;
+    return save(termId, frames.map((other) => (other === existing ? { ...frame, content, id: existing.id, title: existing.title, createdAt: existing.createdAt, ...(existing.pinned ? { pinned: true } : {}), ...(existing.viewedAt ? { viewedAt: existing.viewedAt } : {}) } : other)));
   }
   const next = [...frames, frame];
   while (next.length > MAX_FRAMES) {
-    const oldest = next.reduce((best, other) => (other !== frame && other.updatedAt < best.updatedAt ? other : best), next.find((other) => other !== frame) ?? frame);
+    const candidates = next.filter((other) => other !== frame && !other.pinned);
+    if (!candidates.length) break;
+    const oldest = candidates.reduce((best, other) => (lastUse(other) < lastUse(best) ? other : best));
     next.splice(next.indexOf(oldest), 1);
   }
   return save(termId, next);
@@ -111,7 +140,7 @@ export function toggleTask(content: string, line: number): string {
   const lines = content.split("\n");
   const current = lines[line - 1];
   if (current === undefined) return content;
-  lines[line - 1] = current.replace(/^(\s*(?:[-*+]|\d+[.)])\s+\[)( |x|X)(\])/, (_m, open: string, mark: string, close: string) => `${open}${mark === " " ? "x" : " "}${close}`);
+  lines[line - 1] = current.replace(TASK_MARK, (_m, open: string, mark: string, close: string) => `${open}${mark === " " ? "x" : " "}${close}`);
   return lines.join("\n");
 }
 
@@ -119,3 +148,27 @@ export function clearFrames(termId: string): CanvasFrame[] {
   if (getFrames(termId).length === 0) return [];
   return save(termId, []);
 }
+
+export function removeFrameByTitle(termId: string, title: string): CanvasFrame[] | undefined {
+  const frames = getFrames(termId);
+  const match = frames.find((frame) => sameTitle(frame.title, title));
+  return match ? save(termId, frames.filter((frame) => frame !== match)) : undefined;
+}
+
+/** An attachment nobody touched or looked at for a day is shown dimmed. */
+export const STALE_AFTER = 24 * 60 * 60 * 1000;
+const lastUse = (frame: CanvasFrame) => Math.max(frame.updatedAt ?? frame.createdAt, frame.viewedAt ?? 0);
+export const isStale = (frame: CanvasFrame, now = Date.now()) => !frame.pinned && now - lastUse(frame) >= STALE_AFTER;
+
+function setFrame(termId: string, id: string, change: (frame: CanvasFrame) => CanvasFrame): CanvasFrame[] | undefined {
+  const frames = getFrames(termId);
+  if (!frames.some((frame) => frame.id === id)) return undefined;
+  return save(termId, frames.map((frame) => (frame.id === id ? change(frame) : frame)));
+}
+
+export const pinFrame = (termId: string, id: string, pinned: boolean) =>
+  setFrame(termId, id, ({ pinned: _, ...frame }) => (pinned ? { ...frame, pinned: true } : frame));
+
+export const markViewed = (termId: string, id: string, now = Date.now()) => setFrame(termId, id, (frame) => ({ ...frame, viewedAt: now }));
+
+export const frameByTitle = (termId: string, title: string) => getFrames(termId).find((frame) => sameTitle(frame.title, title));

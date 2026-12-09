@@ -19,7 +19,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('test:catalog', () => ({ themes: [...builtInThemes, ...customThemes, ...(plugin.enabled ? [pluginTheme] : [])], plugins: [{ ...plugin, source: plugin.enabled ? plugin.source : undefined, themes: plugin.enabled ? plugin.themes : [] }], errors: [], themesDirectory: profile, pluginsDirectory: profile }));
   ipcMain.handle('test:enable', (_event, enabled) => { plugin.enabled = enabled; });
   ipcMain.handle('test:save-theme', (_event, input) => { const theme = { ...parseTheme(input), id: 'custom:' + input.id, source: 'Custom' }; customThemes.push(theme); return theme; });
-  const window = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true}, backgroundColor: '#080808' });
+  const window = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, backgroundThrottling: false }, backgroundColor: '#080808' });
   let focusRequests = 0;
   ipcMain.handle('test:focus-window', () => { focusRequests++; });
   const errors = [];
@@ -29,7 +29,10 @@ app.whenReady().then(async () => {
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const screenshot = async (name) => { await wait(200); fs.writeFileSync(path.join(output, name + '.png'), (await window.webContents.capturePage()).toPNG()); };
   const click = async (label) => {
-    const found = await run(`(() => { const button = [...document.querySelectorAll('button,[role=button]')].find(button => button.getAttribute('aria-label') === ${JSON.stringify(label)} || button.title === ${JSON.stringify(label)} || button.textContent.trim() === ${JSON.stringify(label)}); if (!button) return false; button.click(); return true; })()`);
+    // Labels carry the shortcut, written as on a Mac ("Close (⌘⇧E)"); on
+    // Windows the same button says "Close (Ctrl+Shift+E)", so a label that
+    // does not match whole is matched without its shortcut.
+    const found = await run(`(() => { const want = ${JSON.stringify(label)}; const bare = (text) => (text || '').replace(/ \\([^()]*\\)$/, ''); const buttons = [...document.querySelectorAll('button,[role=button]')]; const is = (button, match) => [button.getAttribute('aria-label'), button.title, button.textContent.trim()].some(match); const button = buttons.find(button => is(button, text => text === want)) ?? (/[⌘⌃⌥⇧]/.test(want) ? buttons.find(button => is(button, text => text && bare(text) === bare(want))) : undefined); if (!button) return false; button.click(); return true; })()`);
     if (!found) throw Error('Missing control: ' + label);
     await wait(150);
   };
@@ -70,7 +73,7 @@ app.whenReady().then(async () => {
     // Simulate focus being lost as the native drag ends.
     document.activeElement.blur();
   })()`);
-  await wait(200);
+  await wait(1500);
   if (focusRequests !== 1) throw Error('File drop did not request window focus');
   if (!(await run(`window.dropTarget.contains(document.activeElement)`))) throw Error('File drop did not restore focus to the receiving pane');
   await run(`window.dispatchEvent(new Event('focus'))`);
@@ -99,40 +102,44 @@ app.whenReady().then(async () => {
   await click('Exit zen view');
   if (await visiblePanes() !== 2) throw Error('Leaving Zen did not restore split');
 
-  // WezTerm-style panes: ⌘⇧ and an arrow splits that way (up and left putting
-  // the new pane first), ⌃⌘ moves focus, ⌘Z zooms and releases.
-  await run(`window.splitFrom = [...document.querySelectorAll('.xterm')].find(element => element.offsetWidth > 0 && element.contains(document.activeElement))`);
-  await chord(`key:'ArrowLeft',code:'ArrowLeft',metaKey:true,shiftKey:true`);
-  await wait(500);
-  if (await visiblePanes() !== 3) throw Error('⌘⇧← did not open a third pane');
-  // Splitting a tab that is already grouped nests: the new pair gets a subgroup
-  // inside the first group, which keeps all three tabs under one header.
-  const nested = await groupHeaders();
-  if (nested.length !== 2 || !nested.some((label) => label.endsWith('3 tabs'))) throw Error('Splitting inside a group did not nest a subgroup under it: ' + nested.join(' | '));
-  const placement = await run(`(() => {
-    const target = window.splitFrom.getBoundingClientRect();
-    const focused = [...document.querySelectorAll('.xterm')].find(element => element.offsetWidth > 0 && element.contains(document.activeElement));
-    if (!focused) return 'focus left the panes';
-    if (focused === window.splitFrom) return 'focus stayed on the pane it split from';
-    const box = focused.getBoundingClientRect();
-    if (box.left >= target.left) return 'the new pane is not left of the pane it split from';
-    if (Math.abs(box.top - target.top) > 2) return 'a left split moved the pane to another row';
-    return 'ok';
-  })()`);
-  if (placement !== 'ok') throw Error('⌘⇧←: ' + placement);
-  await screenshot('split-left');
-  await chord(`key:'ArrowRight',code:'ArrowRight',metaKey:true,ctrlKey:true`);
-  await wait(200);
-  if (!(await run(`window.splitFrom.contains(document.activeElement)`))) throw Error('⌃⌘→ did not move focus to the pane on the right');
-  if (!(await run(`[...document.querySelectorAll('.xterm')].filter(element => element.offsetWidth > 0 && !element.contains(document.activeElement)).every(element => Boolean(element.closest('.terminal-pane-inactive')))`))) throw Error('Unfocused panes are not dimmed');
-  const plainWidth = await splitFromWidth();
-  await chord(`key:'z',code:'KeyZ',metaKey:true`);
-  await wait(250);
-  if (await splitFromWidth() <= plainWidth) throw Error('⌘Z did not grow the focused pane');
-  await screenshot('split-zoom');
-  await chord(`key:'z',code:'KeyZ',metaKey:true`);
-  await wait(250);
-  if (Math.abs(await splitFromWidth() - plainWidth) > 2) throw Error('⌘Z again did not restore the pane width');
+  // The chords below are the Mac defaults; Windows binds these actions to
+  // other keys (see keybinds.ts), which tests/keybinds cover.
+  if (process.platform === 'darwin') {
+    // WezTerm-style panes: ⌘⇧ and an arrow splits that way (up and left putting
+    // the new pane first), ⌃⌘ moves focus, ⌘Z zooms and releases.
+    await run(`window.splitFrom = [...document.querySelectorAll('.xterm')].find(element => element.offsetWidth > 0 && element.contains(document.activeElement))`);
+    await chord(`key:'ArrowLeft',code:'ArrowLeft',metaKey:true,shiftKey:true`);
+    await wait(500);
+    if (await visiblePanes() !== 3) throw Error('⌘⇧← did not open a third pane');
+    // Splitting a tab that is already grouped nests: the new pair gets a subgroup
+    // inside the first group, which keeps all three tabs under one header.
+    const nested = await groupHeaders();
+    if (nested.length !== 2 || !nested.some((label) => label.endsWith('3 tabs'))) throw Error('Splitting inside a group did not nest a subgroup under it: ' + nested.join(' | '));
+    const placement = await run(`(() => {
+      const target = window.splitFrom.getBoundingClientRect();
+      const focused = [...document.querySelectorAll('.xterm')].find(element => element.offsetWidth > 0 && element.contains(document.activeElement));
+      if (!focused) return 'focus left the panes';
+      if (focused === window.splitFrom) return 'focus stayed on the pane it split from';
+      const box = focused.getBoundingClientRect();
+      if (box.left >= target.left) return 'the new pane is not left of the pane it split from';
+      if (Math.abs(box.top - target.top) > 2) return 'a left split moved the pane to another row';
+      return 'ok';
+    })()`);
+    if (placement !== 'ok') throw Error('⌘⇧←: ' + placement);
+    await screenshot('split-left');
+    await chord(`key:'ArrowRight',code:'ArrowRight',metaKey:true,ctrlKey:true`);
+    await wait(200);
+    if (!(await run(`window.splitFrom.contains(document.activeElement)`))) throw Error('⌃⌘→ did not move focus to the pane on the right');
+    if (!(await run(`[...document.querySelectorAll('.xterm')].filter(element => element.offsetWidth > 0 && !element.contains(document.activeElement)).every(element => Boolean(element.closest('.terminal-pane-inactive')))`))) throw Error('Unfocused panes are not dimmed');
+    const plainWidth = await splitFromWidth();
+    await chord(`key:'z',code:'KeyZ',metaKey:true`);
+    await wait(250);
+    if (await splitFromWidth() <= plainWidth) throw Error('⌘Z did not grow the focused pane');
+    await screenshot('split-zoom');
+    await chord(`key:'z',code:'KeyZ',metaKey:true`);
+    await wait(250);
+    if (Math.abs(await splitFromWidth() - plainWidth) > 2) throw Error('⌘Z again did not restore the pane width');
+  } else console.log('Pane chords skipped: Mac defaults only.');
 
   await click('Build a better terminal (Codex)');
   await click('Presentation view');

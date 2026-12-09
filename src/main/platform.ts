@@ -84,14 +84,16 @@ function wslTarget(cwd?: string): string[] {
 }
 
 /** The pty spawn for an interactive terminal, optionally running a command first. */
-export function terminalProcess(command: string | undefined, cwd: string): { shell: string; args: string[] } {
+export function terminalProcess(command: string | undefined, cwd: string, { keepShell = true }: { keepShell?: boolean } = {}): { shell: string; args: string[] } {
+  // Without keepShell the tab closes with the command, as a worker tab should.
+  const run = (shell: string) => (keepShell ? `${command}; exec ${shell} -l` : command!);
   if (!viaWsl) {
     const shell = process.env.SHELL ?? "/bin/zsh";
-    return { shell, args: command ? ["-l", "-i", "-c", `${command}; exec ${shell} -l`] : ["-l"] };
+    return { shell, args: command ? ["-l", "-i", "-c", run(shell)] : ["-l"] };
   }
   return {
     shell: "wsl.exe",
-    args: [...wslTarget(cwd), "-e", "bash", "-l", ...(command ? ["-i", "-c", `${command}; exec bash -l`] : [])],
+    args: [...wslTarget(cwd), "-e", "bash", "-l", ...(command ? ["-i", "-c", run("bash")] : [])],
   };
 }
 

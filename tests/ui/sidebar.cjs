@@ -24,6 +24,22 @@ module.exports = async function checkSidebar({ window, run, click, wait, screens
   await run(`window.deck.term.kill(${JSON.stringify(shell.id)})`);
   await update([]);
 
+  // Ungrouped tabs split into Agents (busy first, idle folded) and Shells.
+  const terms = [];
+  for (const dir of ['agent-busy', 'agent-idle-a', 'agent-idle-b', 'plain-shell']) terms.push(await run(`window.deck.term.create({ cwd: "/tmp/${dir}" })`));
+  const agentIn = (term, id, title, status) => ({ ...session(id, title, 0), agent: 'claude', cwd: term.cwd, term_id: term.id, status });
+  await update([agentIn(terms[0], 'claude:busy', 'Busy worker', 'working'), agentIn(terms[1], 'claude:idle-a', 'Idle worker A', 'idle'), agentIn(terms[2], 'claude:idle-b', 'Idle worker B', 'idle')]);
+  const sections = await sidebarText();
+  const at = (label) => sections.indexOf(label);
+  if (!(at('Agents') >= 0 && at('Agents') < at('Busy worker') && at('Busy worker') < at('Shells') && at('Shells') < at('plain-shell'))) throw Error(`Sidebar should split loose tabs into Agents and Shells: ${sections}`);
+  if (!sections.includes('Busy worker') || sections.includes('Idle worker A') || !sections.includes('2 idle')) throw Error('Idle agents should fold into one row below the busy ones');
+  await run(`document.querySelector('aside button[aria-expanded]:not([aria-label])').click()`);
+  await wait(100);
+  if (!(await sidebarText()).includes('Idle worker A')) throw Error('The idle row should open to show the idle agents');
+  await screenshot('sidebar-sections');
+  for (const term of terms) await run(`window.deck.term.kill(${JSON.stringify(term.id)})`);
+  await update([]);
+
   await update([older, previous, latest]);
   await click('Build a better terminal (Codex)');
   const text = await sidebarText();

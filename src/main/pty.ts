@@ -1,6 +1,6 @@
 import { terminalEnv } from "./ptyEnv.js";
 import { agentLaunch } from "./claudeSessions.js";
-import { agentCommand, sessionAgent, sessionKey, type AgentLaunch } from "../shared/agents.js";
+import { agentCommand, agentUpdateCommand, sessionAgent, sessionKey, type AgentLaunch } from "../shared/agents.js";
 import { app, BrowserWindow, ipcMain, Notification, type WebContents } from "electron";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -8,7 +8,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { expandHome, forwardToWsl, homeDir, viaWsl, terminalProcess } from "./platform.js";
+import { expandHome, forwardToWsl, homeDir, viaWsl, terminalProcess, toWslPath } from "./platform.js";
 import { serverPort } from "./port.js";
 import type { ClientMessage, HostMessage, SpawnRequest, TermMeta as HostTermMeta } from "./ptyHost.js";
 import { clearTermLinks, linkTermToIssue, linkTermToWorkspace, moveTermSessions, placeTerm, registerAgentTerm, endTermSessions, unpingTerm, rememberTabs, rememberedTabs, termPlacement, termWorkspace, updateForegroundSession } from "./sessions.js";
@@ -86,6 +86,8 @@ export interface TermCreateOptions extends AgentLaunch {
   layer?: string;
   /** Group within that layer, when the tab is being opened inside one. */
   group?: string;
+  /** Close the tab when the agent exits instead of dropping to a shell. */
+  closeOnExit?: boolean;
 }
 
 function spawnRequest(opts: TermCreateOptions): SpawnRequest {
@@ -96,16 +98,21 @@ function spawnRequest(opts: TermCreateOptions): SpawnRequest {
   // new one stays a placeholder until its first hook, and the tab reads its
   // id from the command (see the renderer's store).
   const sessionId = launch.sessionId;
-  const command = agent ? agentCommand({ agent, ...launch, prompt: opts.prompt }) : opts.command;
+  const command = agent ? agentCommand({ agent, ...launch, prompt: opts.prompt, name: opts.name }) : opts.command;
   const cwd = startCwd(opts.cwd);
+  // PowerShell cannot run the upgrade line; bash in WSL can.
+  const canUpdate = Boolean(agent && command && getSettings().updateAgentsOnLaunch && (!isWindows || viaWsl));
+  const line = canUpdate ? `${agentUpdateCommand(agent!, toWslPath(app.getPath("userData")))}; ${command}` : command;
+  const keepShell = !opts.closeOnExit;
   return {
-    // The tab drops back to the prompt when the command exits. In WSL the
-    // shell is bash behind wsl.exe (see platform.ts).
-    ...(viaWsl ? terminalProcess(command, cwd) : { shell: userShell, args: shellArgs(command) }),
+    // The tab drops back to the prompt when the command exits, unless it is
+    // a worker that should close with its agent. In WSL the shell is bash
+    // behind wsl.exe (see platform.ts).
+    ...(viaWsl ? terminalProcess(line, cwd, { keepShell }) : { shell: userShell, args: shellArgs(line, { keepShell }) }),
     cwd,
-    // conpty cannot start in a \\wsl.localhost folder; wsl.exe --cd gets
+    // conpty cannot start in a \wsl.localhost folder; wsl.exe --cd gets
     // the real one, so the Windows-side start folder only has to exist.
-    ptyCwd: viaWsl && cwd.startsWith("\\\\") ? os.homedir() : undefined,
+    ptyCwd: viaWsl && cwd.startsWith("\\") ? os.homedir() : undefined,
     env: forwardToWsl({
       ...terminalEnv(process.env),
       // Start from the system baseline like Terminal.app, so the login
@@ -382,19 +389,14 @@ export async function startPtyHost(): Promise<void> {
   ipcMain.handle("term:attach", (event, id: string) => client!.attach(id, event.sender));
   ipcMain.on("term:input", (_e, id: string, data: string) => {
     unpingTerm(id);
+    lastUserInput.set(id, Date.now());
     client!.send({ type: "input", id, data });
   });
   ipcMain.on("term:unping", (_e, id: string) => unpingTerm(id));
   ipcMain.on("term:resize", (_e, id: string, cols: number, rows: number) =>
     client!.send({ type: "resize", id, cols, rows }),
   );
-  ipcMain.on("term:kill", (_e, id: string) => {
-    closedByUser.add(id);
-    endTermSessions(id);
-    client!.send({ type: "kill", id });
-    recordClose(id);
-    schedulePrune();
-  });
+  ipcMain.on("term:kill", (_e, id: string) => killTerm(id));
   // The terminal keeps running; it just lists under the other workspace from
   // now on, its sessions with it.
   ipcMain.on("term:workspace", (_e, id: string, workspace: string) => {
@@ -490,11 +492,34 @@ export async function fileTermInGroup(termId: string, name: string): Promise<{ t
   return { term_id: termId, group: group && name.trim() };
 }
 
+const lastUserInput = new Map<string, number>();
+
+/** Whether the user typed into the terminal within the last `ms`, so an
+ *  agent's message would land in their half-written line. */
+export function userTypedWithin(id: string, ms: number): boolean {
+  return Date.now() - (lastUserInput.get(id) ?? 0) < ms;
+}
+
 /** Types into a terminal as one bracketed paste, then submits; agents fold a
- *  trailing newline into pasted text, so Enter has to be its own keystroke. */
+ *  trailing newline into pasted text, so Enter has to be its own keystroke.
+ *  A one-line slash command is typed plainly: pasted, it is sent as a message
+ *  and never runs. */
 export function sendToTerm(id: string, text: string): void {
-  client!.send({ type: "input", id, data: `\x1b[200~${text}\x1b[201~` });
+  const command = /^\/\S[^\n]*$/.test(text);
+  client!.send({ type: "input", id, data: command ? text : `\x1b[200~${text}\x1b[201~` });
   setTimeout(() => client!.send({ type: "input", id, data: "\r" }), 200);
+}
+
+/** Ends a terminal and its process; the exit event closes the tab everywhere. */
+export function killTerm(id: string): void {
+  // Closed on purpose (the user, or a coordinator's close_session), so the
+  // tab is not kept for recovery.
+  closedByUser.add(id);
+  endTermSessions(id);
+  lastUserInput.delete(id);
+  client!.send({ type: "kill", id });
+  recordClose(id);
+  schedulePrune();
 }
 
 /** Packaged quit takes the shells along; in dev they stay for the restart. */
