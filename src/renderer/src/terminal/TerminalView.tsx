@@ -1,4 +1,5 @@
 import { useDisplayMode } from "../chrome/DisplayMode.js";
+import { teamOf, useTeams } from "../lib/teams.js";
 import { useEffect, useRef, useState } from "react";
 import { agentLabels, type Agent } from "../../../shared/agents.js";
 import { onAdoptPane, onOpenTerminalTab, onPaneReleased, onPaneRenamed } from "../lib/bus.js";
@@ -66,7 +67,14 @@ export function TerminalView({ visible }: { visible: boolean }) {
   const activeTitle = activeTab?.customTitle || session?.title || activeTab?.agent || (activeTab && runningCommand(activeTab)) || activeTab?.title || "Terminal";
   const canvas = useCanvas(activeId);
   const board = useBoard(activeId);
-  const userItems = useUserItems();
+  const everyUserItem = useUserItems();
+  // Each manager's team has its own list for the user; the canvas shows the
+  // team of the tab in front and folds the others away.
+  const teamNodes = useTeams();
+  const team = (id?: string) => teamOf(id, teamNodes, (tab) => allTabs.find((t) => t.termId === tab)?.groupId);
+  const myTeam = team(activeId);
+  const userItems = everyUserItem.filter((item) => team(item.termId) === myTeam);
+  const otherTeamItems = everyUserItem.filter((item) => team(item.termId) !== myTeam);
   const openForUser = userItems.filter((item) => !item.parent && item.status !== "done").length;
   // A drawing, or a task or decision for the person, landing for the tab in
   // front opens the canvas: that is the moment the agent wants them to look.
@@ -319,7 +327,7 @@ export function TerminalView({ visible }: { visible: boolean }) {
         <button title={`New ${agentLabels[defaultAgent]} tab (${formatChord(keybinds["tab.newAgent"])})`} onClick={() => void newTab({ agent: defaultAgent })} className="toolbar-button"><Icon name="sparkle" size={13} /></button>
         {git && <button onClick={() => terminalAction("changes")} className="flex items-center gap-1.5 rounded border border-edge2 px-2 py-0.5"><Icon name="file" size={11} /><span>{git.changedFiles}</span><span className="text-green">+{git.added}</span><span className="text-red">−{git.removed}</span></button>}
         <button onClick={() => terminalAction("files")} className={`flex items-center gap-1.5 rounded px-2 py-1 ${panel === "files" ? "bg-card2 text-soft" : "hover:text-soft"}`}><Icon name="folder" size={12} />File explorer</button>
-        <button onClick={() => terminalAction("canvas")} title={`Drawings the agent posted for this tab (${formatChord(keybinds.canvas)})`} className={`flex items-center gap-1.5 rounded px-2 py-1 ${panel === "canvas" ? "bg-card2 text-soft" : "hover:text-soft"}`}><Icon name="canvas" size={12} />Canvas{openForUser > 0 ? <span className="text-accent" title="Open tasks and decisions for you, across tabs">{openForUser}</span> : canvas.length > 0 && <span className="text-dim">{canvas.length}</span>}</button>
+        <button onClick={() => terminalAction("canvas")} title={`Drawings the agent posted for this tab (${formatChord(keybinds.canvas)})`} className={`flex items-center gap-1.5 rounded px-2 py-1 ${panel === "canvas" ? "bg-card2 text-soft" : "hover:text-soft"}`}><Icon name="canvas" size={12} />Canvas{openForUser > 0 ? <span className="text-accent" title="Open tasks and decisions for you from this tab's team">{openForUser}</span> : canvas.length > 0 && <span className="text-dim">{canvas.length}</span>}</button>
         <button onClick={() => setComposer(!composer)} className={`flex items-center gap-1.5 rounded px-2 py-1 ${composer ? "bg-card2 text-soft" : "hover:text-soft"}`}><Icon name="pencil" size={12} />Rich input <kbd className="text-dim">{formatChord(keybinds.composer)}</kbd></button>
         <span className="ml-auto min-w-0 truncate text-dim">{shortPath(cwd)}</span>
         {git && <button onClick={() => terminalAction("changes")} className="flex items-center gap-1.5 rounded border border-edge2 px-2 py-0.5"><Icon name="branch" size={11} />{git.branch}</button>}
@@ -327,7 +335,7 @@ export function TerminalView({ visible }: { visible: boolean }) {
       </footer>
     </div>
     {panel === "changes" && <div className="terminal-side-panel workbench-chrome flex min-h-0"><ChangesPanel cwd={cwd} session={session} onClose={() => setPanel(undefined)} /></div>}
-    {panel === "canvas" && <div className="terminal-side-panel workbench-chrome flex min-h-0"><CanvasPanel termId={activeId} frames={canvas} board={board} userItems={userItems} tabName={(id) => { const tab = allTabs.find((tab) => tab.termId === id); return tab && (tab.customTitle || sessions.find((session) => session.term_id === id && session.status !== "ended")?.title || tab.title); }} onJump={focusTab} onClose={() => setPanel(undefined)} /></div>}
+    {panel === "canvas" && <div className="terminal-side-panel workbench-chrome flex min-h-0"><CanvasPanel termId={activeId} frames={canvas} board={board} userItems={userItems} otherItems={otherTeamItems} teamName={myTeam ? (allTabs.find((t) => t.termId === myTeam)?.customTitle || sessions.find((s) => s.term_id === myTeam && s.status !== "ended")?.title || undefined) : undefined} tabName={(id) => { const tab = allTabs.find((tab) => tab.termId === id); return tab && (tab.customTitle || sessions.find((session) => session.term_id === id && session.status !== "ended")?.title || tab.title); }} onJump={focusTab} onClose={() => setPanel(undefined)} /></div>}
     {filesVisited && <div style={panel === "files" ? undefined : { display: "none" }} className="terminal-side-panel workbench-chrome flex min-h-0"><FileExplorer cwd={cwd} onClose={() => setPanel(undefined)} /></div>}
   </div>;
 }

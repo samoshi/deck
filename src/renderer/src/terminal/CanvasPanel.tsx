@@ -29,16 +29,23 @@ export interface CanvasPanelProps {
   frames: CanvasFrame[];
   board: Board;
   userItems: BoardItem[];
+  /** The user's items from other managers' teams, folded away by default. */
+  otherItems?: BoardItem[];
+  /** The manager whose team this tab is in, for the fold's label. */
+  teamName?: string;
   tabName: (termId: string) => string | undefined;
   onJump: (termId: string) => void;
   onClose: () => void;
 }
 
-export function CanvasPanel({ termId, frames, board, userItems, tabName, onJump, onClose }: CanvasPanelProps) {
+export function CanvasPanel({ termId, frames, board, userItems: teamItems, otherItems = [], teamName, tabName, onJump, onClose }: CanvasPanelProps) {
   const [picked, setPicked] = useState<string>();
+  const [showOthers, setShowOthers] = useState(false);
+  const othersOpen = otherItems.filter((item) => !item.parent && item.status !== "done").length;
+  const userItems = showOthers ? [...teamItems, ...otherItems] : teamItems;
   const [seen, setSeen] = useState<Record<string, number>>({});
   const host = useRef<HTMLDivElement>(null);
-  const hasBoard = board.items.some((item) => item.status !== "dropped") || userItems.length > 0 || Boolean(board.now || board.waiting);
+  const hasBoard = board.items.some((item) => item.status !== "dropped") || userItems.length > 0 || othersOpen > 0 || Boolean(board.now || board.waiting);
   const latest = frames.reduce<CanvasFrame | undefined>((best, frame) => (!best || touched(frame) > touched(best) ? frame : best), undefined);
   const pickedFrame = frames.find((frame) => frame.id === picked);
   const showWork = hasBoard && (picked === WORK || !pickedFrame);
@@ -109,6 +116,13 @@ export function CanvasPanel({ termId, frames, board, userItems, tabName, onJump,
             <div>Nothing here yet.</div>
             <div>Claude puts its plan, your tasks and its drawings here while it works with you.</div>
           </div>
+        )}
+        {showWork && othersOpen > 0 && (
+          <button onClick={() => setShowOthers(!showOthers)} aria-label={showOthers ? "Hide other teams" : "Show other teams"}
+            className="flex w-full items-center justify-between border-b border-edge px-4 py-1.5 text-left font-sans text-[11px] text-mut hover:text-soft">
+            <span>{teamName ? <>Showing <span className="text-soft">{teamName}</span>'s list</> : "Showing tabs without a manager"}</span>
+            <span>{showOthers ? "Hide" : `${othersOpen} more from other teams`}</span>
+          </button>
         )}
         {showWork && <BoardView board={board} userItems={userItems} frames={frames} termId={termId} onOpenFrame={setPicked} tabName={tabName} onJump={onJump} />}
         {frame && <Frame key={frame.id} frame={frame} termId={termId} />}

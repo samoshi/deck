@@ -18,6 +18,7 @@ written for both platforms but never run on a Mac.
 | Safety gate | Forced `close_session` or `send_to_session` into a busy session is refused without an answered `ask_user` id as `approval` (only for callers with a tab; the Ask deck chat is exempt) | `orchestrator.ts` (`requireApproval`) |
 | Model choice | `start_agent` takes `model` → `claude --model <x>` | `orchestrator.ts`, `shared/agents.ts` |
 | Roles survive restarts | Manager roles, groups and worker links are saved in kv `managers`. A tab calling its own MCP address is adopted as a manager. A resumed conversation that was a manager (saved, or its transcript has a `mcp__deck__start_agent` call) comes back with the manager flags | `managers.ts`, `pty.ts` (`createTerm`), `server.ts` |
+| Canvas list per team | The user's tasks and decisions on the canvas show only the front tab's team: its manager, the workers it started, and tabs in its group. Tabs with no manager share one list. Other teams fold into "N more from other teams" | `renderer/src/lib/teams.ts`, `terminal/TerminalView.tsx`, `terminal/CanvasPanel.tsx` |
 | Buttons | Sidebar buttons can run in a tab; presets for AWS SSO, GCP and Azure login | `chrome/customButtons.ts`, `GeneralSettings.tsx` |
 | Skill | `deck-canvas` skill gained "What deck already shows" and "When you are a manager" (`ask_user`, approval, models) | `main/deckCanvasSkill.md` |
 | Post-mortem | The first manager incident and what changed | `docs/postmortems/2026-12-09-manager-killed-workers.md` |
