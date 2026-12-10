@@ -407,8 +407,8 @@ export function TabProvider({ children }: { children: ReactNode }) {
     setTabs((tabs) => tabs.map((tab) => tab.termId === termId ? { ...tab, busy, command: busy ? command : undefined } : tab));
   }), []);
 
-  useEffect(() => window.deck.term.onExit((id, _code, explicitlyClosed) => {
-    if (explicitlyClosed || settings?.restoreTabs === "off") { closeTab(id, false); return; }
+  useEffect(() => window.deck.term.onExit((id, _code, closes) => {
+    if (closes || settings?.restoreTabs === "off") { closeTab(id, false); return; }
     setTabs((tabs) => tabs.map((tab) => tab.termId === id ? exitedTab(tab) : tab));
   }), [closeTab, settings?.restoreTabs]);
 

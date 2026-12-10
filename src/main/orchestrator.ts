@@ -7,7 +7,7 @@ import { createIssue, getBoardCache, searchIssues } from "./board/board.js";
 import { boardProvider } from "./board/provider.js";
 import { attentionReasons, getPrInbox, prsAwaitingReview, refreshPrInbox, type InboxPr } from "./prInbox.js";
 import { listRepos } from "./providers.js";
-import { announcePing, createTerm, fileTermInGroup, killTerm, sendToTerm, userTypedWithin } from "./pty.js";
+import { createTerm, fileTermInGroup, killTerm, sendToTerm, userTypedWithin } from "./pty.js";
 import { isManager } from "./activity.js";
 import { linkWorker, managerGroup } from "./managers.js";
 import { raisePing, raiseQuestion } from "./alerts.js";
@@ -265,7 +265,6 @@ const tools: Tool[] = [
       const reason = String(args.reason).trim();
       if (!reason) throw new Error("Give a reason");
       const session = pingSession({ sessionId: args.session_id ? String(args.session_id) : undefined, termId: args.term_id ? String(args.term_id) : undefined }, reason);
-      announcePing(session.term_id!, session.name || session.title || "A session", reason);
       raisePing({ termId: session.term_id!, who: session.name || session.title || "A session", reason });
       return { session_id: session.session_id, term_id: session.term_id, pinged: true };
     },

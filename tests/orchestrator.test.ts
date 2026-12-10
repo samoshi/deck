@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  created: [] as unknown[], sent: [] as unknown[], filed: [] as unknown[], announced: [] as unknown[], unpinged: [] as string[], killed: [] as string[], typing: new Set<string>(), nextTerm: 9,
+  created: [] as unknown[], sent: [] as unknown[], filed: [] as unknown[], unpinged: [] as string[], killed: [] as string[], typing: new Set<string>(), nextTerm: 9,
   sessions: [
     { session_id: "s1", agent: "claude", cwd: "/repos/api", status: "idle", term_id: "t1" },
     { session_id: "s2", agent: "codex", cwd: "/repos/api", status: "idle", term_id: null },
@@ -31,7 +31,6 @@ vi.mock("../src/main/pty.js", () => ({
   sendToTerm: (id: string, text: string) => state.sent.push({ id, text }),
   killTerm: (id: string) => state.killed.push(id),
   userTypedWithin: (id: string) => state.typing.has(id),
-  announcePing: (id: string, title: string, reason: string) => state.announced.push({ id, title, reason }),
   fileTermInGroup: async (id: string, name: string) => { state.filed.push({ id, name }); return { term_id: id, group: name || null }; },
 }));
 vi.mock("../src/main/settings.js", async () => {
@@ -127,7 +126,7 @@ describe("deck MCP server", () => {
   });
   it("pings a session with a notification and clears it", async () => {
     expect(JSON.parse(text(await call("ping_session", { session_id: "s1", reason: "Go on the push?" })).content[0].text)).toEqual({ session_id: "s1", term_id: "t1", pinged: true });
-    expect(state.announced).toEqual([{ id: "t1", title: "anva6-f6", reason: "Go on the push?" }]);
+    expect(raised.pings).toEqual([{ termId: "t1", who: "anva6-f6", reason: "Go on the push?" }]);
     expect(text(await call("ping_session", { session_id: "s1", reason: " " })).isError).toBe(true);
     expect(text(await call("ping_session", { reason: "x" })).isError).toBe(true);
     expect(text(await call("ping_session", { session_id: "s2", reason: "x" })).isError).toBe(true);

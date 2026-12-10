@@ -51,6 +51,29 @@ export function opensInBrowser(nav: Navigation): boolean {
   return nav.isMainFrame || (nav.selfInitiated && nav.childOfDeck);
 }
 
+/** Documents a frame may load in place: an agent's page (srcdoc), a blank
+ *  frame deck points somewhere, a data: page. */
+const FRAME_DOCUMENTS = /^(about:(blank|srcdoc)|data:)/i;
+
+function sameFile(a: string, b: string): boolean {
+  try {
+    const [x, y] = [new URL(a), new URL(b)];
+    return x.protocol === "file:" && y.protocol === "file:" && x.pathname === y.pathname;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a navigation is stopped outright: javascript:, file: and app
+ *  schemes would otherwise run whatever handler the OS has for them, from a
+ *  link a terminal or an agent's page chose. Deck's window may only reload
+ *  its own page. */
+export function isRefused(nav: Pick<Navigation, "url" | "from" | "isMainFrame">): boolean {
+  if (isBrowserUrl(nav.url)) return false;
+  if (!nav.isMainFrame) return !FRAME_DOCUMENTS.test(nav.url);
+  return !sameFile(nav.url, nav.from);
+}
+
 export function openInBrowser(url: string): void {
   // A failure lands in deck-main.log through the unhandledRejection logger.
   if (isBrowserUrl(url)) void shell.openExternal(url);
@@ -72,6 +95,10 @@ export function sendLinksToBrowser(contents: WebContents): void {
     const from = frame?.url ?? contents.getURL();
     const childOfDeck = sameFrame(frame?.parent, contents.mainFrame);
     const selfInitiated = sameFrame(initiator, frame);
+    if (isRefused({ url, from, isMainFrame })) {
+      event.preventDefault();
+      return;
+    }
     if (!opensInBrowser({ url, from, isMainFrame, selfInitiated, childOfDeck })) return;
     event.preventDefault();
     openInBrowser(url);

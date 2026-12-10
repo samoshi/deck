@@ -14,6 +14,7 @@ ipcMain.on('test:recovery-mode', event => { event.returnValue = restoreMode; });
 ipcMain.on('test:recovery-load', event => { event.returnValue = saved; });
 ipcMain.on('test:recovery-save', (_event, tabs, workspace) => { saved = tabs; writes.push({ tabs, workspace }); });
 ipcMain.handle('test:catalog', () => ({ themes: [], plugins: [], errors: [] }));
+ipcMain.on('test:activity-fixture', (event) => { event.returnValue = require('./activity-fixture.cjs'); });
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), additionalArguments: ['--deck-recovery-test'] } });
   const errors = [];
@@ -39,11 +40,16 @@ app.whenReady().then(async () => {
   win.webContents.reload();
   await reloaded;
   await until(() => writes.length > writeCount);
-  await until(() => run(`!!document.querySelector('button[aria-label="Close Recovery session"]')`));
+  // Paused agents fold under an "N idle" row in the sidebar.
+  await until(() => run(`(() => { const idle = [...document.querySelectorAll('aside button[aria-expanded="false"]')].find(b => / idle$/.test(b.textContent.trim())); idle?.click(); return !!document.querySelector('button[aria-label="Close Recovery session"]'); })()`));
   assert.deepEqual(saved.map(tab => tab.id), beforeReload, 'Cold renderer restart lost saved tabs');
   await run(`document.querySelector('button[aria-label="Close Recovery session"]').click()`);
   await until(() => !saved.some(tab => tab.id === 'saved'));
   assert.equal(saved.length, 1, 'Explicit close removed another tab');
+  const ended = await run(`window.deck.term.create({cwd:'/repo'})`);
+  await until(() => saved.some(tab => tab.id === ended.id));
+  await run(`window.deck.simulateTerminalExit(${JSON.stringify(ended.id)}, 0, true)`);
+  await until(() => !saved.some(tab => tab.id === ended.id));
   const closed = await run(`window.deck.term.create({cwd:'/repo'})`);
   await until(() => saved.some(tab => tab.id === closed.id));
   await run(`window.deck.term.kill(${JSON.stringify(closed.id)})`);
@@ -55,7 +61,7 @@ app.whenReady().then(async () => {
   await until(() => saved.length === 1 && saved[0].id !== meta.id);
   assert.equal(saved[0].sessionId, 'codex:exited', 'Auto-resume lost the original agent session');
   assert.equal(errors.length, 0, errors.join('\n'));
-  console.log('Recovery passed: delayed startup, terminal exit, cold restart, explicit close, and automatic session resume.');
+  console.log('Recovery passed: delayed startup, terminal cut off, clean exit, cold restart, explicit close, and automatic session resume.');
   win.destroy();
   app.quit();
 }).catch(error => { console.error(error); app.exit(1); });

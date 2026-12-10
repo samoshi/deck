@@ -57,7 +57,7 @@ export type HostMessage =
   | { type: "data"; id: string; data: string }
   | { type: "foreground"; meta: TermMeta }
   | { type: "cwd"; id: string; cwd: string }
-  | { type: "exit"; id: string; code: number };
+  | { type: "exit"; id: string; code: number; signal?: number };
 
 // Enough to rebuild a busy TUI's screen on reattach without holding whole
 // sessions in memory.
@@ -152,9 +152,9 @@ function create(spawn: SpawnRequest): TermMeta {
     }
     broadcast({ type: "data", id, data });
   });
-  proc.onExit(({ exitCode }) => {
+  proc.onExit(({ exitCode, signal }) => {
     terms.delete(id);
-    broadcast({ type: "exit", id, code: exitCode });
+    broadcast({ type: "exit", id, code: exitCode, signal: signal || undefined });
     exitIfIdle();
   });
 

@@ -97,6 +97,9 @@ app.whenReady().then(async () => {
   await click('Close file explorer');
   await require('./canvas.cjs')({ window, run, click, wait, screenshot });
   await require('./claude-view.cjs')({ window, run, click, wait, screenshot });
+  // Its last click removes the button it pressed, which leaves focus on the
+  // body; the pane chords below start from a focused pane.
+  await run(`[...document.querySelectorAll('.xterm')].find(element => element.offsetWidth > 0)?.querySelector('textarea')?.focus()`);
   await click('Zen view');
   if (!(await run(`document.querySelector('[data-display-mode="zen"]') && document.querySelector('aside').offsetWidth === 0`))) throw Error('Zen did not hide chrome');
   if (await visiblePanes() !== 1) throw Error('Zen should focus one pane');
@@ -225,14 +228,15 @@ app.whenReady().then(async () => {
   await click('New chat');
   if (!(await run(`document.body.innerText.includes('Get started with some examples')`))) throw Error('New chat did not reset the agent page');
   await click('terminal');
-  await click('Open agent');
-  const dock = () => run(`document.querySelector('section[aria-label="Agent dock"]')?.innerText ?? ''`);
+  await click('Open managers');
+  await click('Ask deck');
+  const dock = () => run(`document.querySelector('section[aria-label="Managers dock"]')?.innerText ?? ''`);
   if (!(await dock()).includes('Get started with some examples')) throw Error('Agent dock did not open from the terminal page');
   await click('PRs to review');
   await new Promise((resolve) => setTimeout(resolve, 300));
   if (!(await dock()).includes('Ready')) throw Error('Agent dock did not answer');
   await screenshot('agent-dock');
-  await click('Close agent dock');
+  await click('Close managers dock');
   await click('agent');
   if (!(await run(`[...document.querySelectorAll('.md')].some(element => element.innerText.includes('Ready'))`))) throw Error('Agent page lost the conversation started in the dock');
   await click('New chat');
@@ -246,7 +250,10 @@ app.whenReady().then(async () => {
   await click('Approve');
   await wait(1200);
   if (JSON.stringify(await run('window.deck.reviewedEvents()')) !== '["APPROVE"]') throw Error('Approve did not submit a review');
-  if (!(await header()).includes('2 of 2') || !(await header()).includes('APP-42 Fix login expiry')) throw Error('Approving did not move to the next review');
+  // Reviewing stays on the PR (39cb579), marked as reviewed.
+  if (!(await header()).includes('1 of 2') || !(await header()).includes('✓ approved')) throw Error('Approving did not mark the PR approved in place');
+  await click('Next review');
+  if (!(await header()).includes('2 of 2') || !(await header()).includes('APP-42 Fix login expiry')) throw Error('Next after approving did not advance');
   await run(`window.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}))`);
   await wait(200);
   if (!(await run(`document.querySelector('[data-display-mode="zen"]') && document.querySelector('aside').offsetWidth === 0 && document.body.innerText.includes('APP-42 Fix login expiry') && document.body.innerText.includes('Reviews')`))) throw Error('Zen did not keep the reviews page while hiding chrome');
@@ -263,8 +270,9 @@ app.whenReady().then(async () => {
   await click('Exit presentation view');
   if ((await run('window.deck.fullscreenCalls().at(-1)')) !== false) throw Error('Leaving the mode did not restore the window');
   if (errors.length) throw Error(errors.join('\n'));
-  console.log('UI smoke passed: focus, splits, directional splits, pane focus, pane zoom and dimming, files, Zen, Presentation, font sizing, session navigation, Escape, sidebar, Codex launch, themes, custom preview/save, plugin worker panel, plugin themes, disable/enable agent command, Codex history preview and resume, recent suggestions, expiry, dismissal, search and close all, agent page greeting and rail, answer, tool trace and reset, agent dock sharing the conversation, review queue navigation and approve-then-next, Zen and Presentation on the reviews page.');
+  console.log('UI smoke passed: focus, splits, directional splits, pane focus, pane zoom and dimming, files, Zen, Presentation, font sizing, session navigation, Escape, sidebar, Codex launch, themes, custom preview/save, plugin worker panel, plugin themes, disable/enable agent command, Codex history preview and resume, recent suggestions, expiry, dismissal, search and close all, agent page greeting and rail, answer, tool trace and reset, agent dock sharing the conversation, review queue navigation, approve in place and next, Zen and Presentation on the reviews page.');
   window.destroy();
   app.quit();
 }).catch((error) => { console.error(error); app.exit(1); });
-setTimeout(() => { console.error('UI smoke timed out'); app.exit(1); }, 45000).unref();
+// The Claude view suite alone takes about 10s of the run.
+setTimeout(() => { console.error('UI smoke timed out'); app.exit(1); }, 90000).unref();

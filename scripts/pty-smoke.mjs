@@ -84,9 +84,17 @@ try {
     assert.equal((await receive((message) => message.type === "list")).terms[0].foregroundProcess, "codex");
     send({ type: "input", id: shell.id, data: "\x03" });
     await receive((message) => message.type === "foreground" && message.meta.id === shell.id && message.meta.foregroundProcess !== "codex");
+    // A kill is reported as a signal and a shell's own exit as a clean code:
+    // deck keeps the first as a paused tab and closes the second (pty.ts).
     send({ type: "kill", id: shell.id });
-    await receive((message) => message.type === "exit" && message.id === shell.id);
-    console.log("PTY smoke passed: native shell, provider metadata, input/output, replay, restore list, idle Codex detection and termination.");
+    const killed = await receive((message) => message.type === "exit" && message.id === shell.id);
+    assert.ok(killed.signal, `a killed terminal reports its signal: ${JSON.stringify(killed)}`);
+    send({ type: "create", req: 6, spawn: { shell: "/bin/sh", args: ["-i"], cwd: directory, env: { PATH: "/usr/bin:/bin", TERM: "xterm-256color" } } });
+    const exiting = (await receive((message) => message.type === "created")).meta;
+    send({ type: "input", id: exiting.id, data: "exit\r" });
+    const ended = await receive((message) => message.type === "exit" && message.id === exiting.id);
+    assert.deepEqual([ended.code, ended.signal], [0, undefined]);
+    console.log("PTY smoke passed: native shell, provider metadata, input/output, replay, restore list, idle Codex detection, termination and exit reasons.");
   }
 } finally {
   clearTimeout(timeout);

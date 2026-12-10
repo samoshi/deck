@@ -412,8 +412,8 @@ const api = {
       ipcRenderer.on("term:cwd", listener);
       return () => ipcRenderer.removeListener("term:cwd", listener);
     },
-    onExit: (cb: (id: string, code: number, explicitlyClosed?: boolean) => void): (() => void) => {
-      const listener = (_e: unknown, id: string, code: number, explicitlyClosed?: boolean) => cb(id, code, explicitlyClosed);
+    onExit: (cb: (id: string, code: number, closes?: boolean) => void): (() => void) => {
+      const listener = (_e: unknown, id: string, code: number, closes?: boolean) => cb(id, code, closes);
       ipcRenderer.on("term:exit", listener);
       return () => ipcRenderer.removeListener("term:exit", listener);
     },

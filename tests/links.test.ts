@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const openExternal = vi.hoisted(() => vi.fn(async (_url: string) => {}));
 vi.mock("electron", () => ({ shell: { openExternal } }));
-const { isBrowserUrl, opensInBrowser, sendLinksToBrowser } = await import("../src/main/links.js");
+const { isBrowserUrl, isRefused, opensInBrowser, sendLinksToBrowser } = await import("../src/main/links.js");
 const { withLinksOut } = await import("../src/shared/pageLinks.js");
 
 const DECK = "file:///C:/Users/me/AppData/Local/Programs/Deck/resources/app.asar/out/renderer/index.html";
@@ -20,6 +20,16 @@ describe("which links go to the browser", () => {
     expect(opensInBrowser({ ...main, url: "mailto:a@b.nl" })).toBe(true);
     expect(opensInBrowser({ ...main, url: "file:///C:/dropped.txt" })).toBe(false);
     expect(opensInBrowser({ ...main, from: "http://localhost:5173/", url: "http://localhost:5173/?reload" })).toBe(false);
+  });
+
+  it("stops schemes that would run an OS handler, in deck's window and in its frames", () => {
+    for (const url of ["javascript:alert(1)", "vscode://file/etc/passwd", "file:///C:/Windows/notepad.exe", "ms-settings:display"]) {
+      expect(isRefused({ url, from: DECK, isMainFrame: true })).toBe(true);
+      expect(isRefused({ url, from: "about:srcdoc", isMainFrame: false })).toBe(true);
+    }
+    expect(isRefused({ url: `${DECK}?reload`, from: DECK, isMainFrame: true })).toBe(false);
+    expect(isRefused({ url: "https://example.com", from: DECK, isMainFrame: true })).toBe(false);
+    for (const url of ["about:srcdoc", "about:blank", "data:text/html,hi"]) expect(isRefused({ url, from: "about:blank", isMainFrame: false })).toBe(false);
   });
 
   it("sends a link clicked in a canvas page out, but not deck loading the frame", () => {

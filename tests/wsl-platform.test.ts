@@ -13,6 +13,11 @@ afterAll(() => {
   else process.env.DECK_WSL = saved.wsl;
 });
 vi.mock("node:child_process", () => ({ execFileSync: () => "archlinux\n/home/me\n" }));
+// Joins the way they do on Windows whatever OS runs the tests.
+vi.mock("node:path", async () => {
+  const { win32 } = await vi.importActual<typeof import("node:path")>("node:path");
+  return { ...win32, default: win32 };
+});
 
 const { agentProcess, expandHome, forwardToWsl, homeDir, loginShell, toWindowsPath, toWslPath } = await import("../src/main/platform.js");
 

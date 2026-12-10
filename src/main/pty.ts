@@ -2,7 +2,7 @@ import { terminalEnv } from "./ptyEnv.js";
 import { clearPings } from "./alerts.js";
 import { agentLaunch } from "./claudeSessions.js";
 import { agentCommand, agentUpdateCommand, sessionAgent, sessionKey, type AgentLaunch } from "../shared/agents.js";
-import { app, BrowserWindow, ipcMain, Notification, type WebContents } from "electron";
+import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -286,14 +286,14 @@ class PtyHostClient {
       return;
     }
     if (msg.type === "exit") {
-      const explicitlyClosed = closedByUser.delete(msg.id);
+      const closes = closesOnExit(msg.id, msg.code, msg.signal);
       endTermSessions(msg.id);
       this.owners.delete(msg.id);
       for (const cb of exitListeners) cb(msg.id);
       recordClose(msg.id);
       schedulePrune();
       // Every window lists the tab, not only the ones that displayed it.
-      for (const window of BrowserWindow.getAllWindows()) window.webContents.send("term:exit", msg.id, msg.code, explicitlyClosed);
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.send("term:exit", msg.id, msg.code, closes);
       return;
     }
     const owners = this.owners.get(msg.id);
@@ -350,6 +350,16 @@ async function prune(): Promise<void> {
 let stopLegacyDetection: (() => void) | undefined;
 const exitListeners = new Set<(id: string) => void>();
 const closedByUser = new Set<string>();
+const workerTerms = new Set<string>();
+
+/** Whether the tab goes with its terminal. Only a terminal that was cut off
+ *  (killed by a signal, a crash, the host or the OS going down) stays as a
+ *  paused tab to resume; one closed on purpose or ended cleanly closes. */
+function closesOnExit(id: string, code: number, signal?: number): boolean {
+  const closedOnPurpose = closedByUser.delete(id);
+  const worker = workerTerms.delete(id);
+  return closedOnPurpose || worker || (code === 0 && !signal);
+}
 
 function startLegacyDetection(host: PtyHostClient): () => void {
   const detector = new LegacyAgentDetector();
@@ -466,6 +476,7 @@ export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta
   const home = settings.workspaces.find((w) => w.id === spawn.workspace);
   const { activeLayer, groups } = home ?? settings;
   const group = opts.group && groups.some((g) => g.id === opts.group && g.layer === (opts.layer ?? activeLayer)) ? opts.group : undefined;
+  if (opts.closeOnExit) workerTerms.add(meta.id);
   placeTerm(meta.id, { layer: opts.layer ?? activeLayer, group });
   meta.layer = opts.layer ?? activeLayer;
   meta.group = group;
@@ -474,29 +485,6 @@ export async function createTerm(opts: TermCreateOptions = {}): Promise<TermMeta
   recordOpen({ ...meta, cwd: spawn.cwd });
   for (const window of BrowserWindow.getAllWindows()) if (visibleTo(window.webContents, meta)) window.webContents.send("term:created", meta);
   return meta;
-}
-
-// Held until clicked or closed: macOS drops the click of a notification
-// that has been garbage collected.
-const pingNotices = new Set<Notification>();
-
-/** Tells the user, outside deck, that a tab needs them; clicking it brings
- *  deck forward on that tab. */
-export function announcePing(termId: string, title: string, reason: string): void {
-  if (!Notification.isSupported()) return;
-  const notice = new Notification({ title: `${title} needs you`, body: reason });
-  pingNotices.add(notice);
-  notice.on("close", () => pingNotices.delete(notice));
-  notice.on("click", () => {
-    pingNotices.delete(notice);
-    const window = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
-    if (!window) return;
-    window.show();
-    window.focus();
-    app.focus({ steal: true });
-    window.webContents.send("term:focus", termId);
-  });
-  notice.show();
 }
 
 /** Files a running terminal under the group called `name` in its layer,
