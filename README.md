@@ -70,6 +70,10 @@ Every pull request waiting on your review, one at a time like a mail client. Eac
 
 The queue is fed either by GitHub's review requests or by a column of your board — every card sitting in it puts its open PRs in front of you, whether or not GitHub asked. Pick which in **Settings → General → Board**.
 
+### Mission control
+
+A **Sam / Split / Claude** switch decides who the middle of the window is for: your terminals, both side by side, or a live **Claude view** of what the agents are doing (tool calls, diffs, files, agents and subagents, todos), with the CLI in a drawer or a pop-out window. **Managers** are Claude tabs with deck's tools; each runs its own group of workers. When an agent needs you, **Claude needs you** shows as a banner with answer buttons and an OS notification, and, if you connect a bot, as a Telegram message. Deck refuses to let a manager throw away a busy worker's work without your answer. See [docs/claude-view.md](docs/claude-view.md); porting notes are in [docs/HANDOVER.md](docs/HANDOVER.md).
+
 ### Workspaces
 
 One per client or company. Each workspace has its own tracker connection, GitHub owner, reviews-queue source and folders, and its own terminal tabs and agent sessions (right-click a tab to rename it or move it to another workspace); the board, the review queue, the PR inbox and the sidebar follow whichever is active. Switch from the titlebar, <kbd>⌘⇧]</kbd> / <kbd>⌘⇧[</kbd>, ⌘K (`Workspace: …`) or **Settings → Workspaces**. Everything about Deck itself (theme, hotkey, agents, auto-fix) is shared and lives in **Settings → General**.

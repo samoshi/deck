@@ -26,6 +26,10 @@ It follows the focused tab; untick Follow to pick a tab or watch all of them. Th
 
 The bottom-right button lists your managers. A manager is a Claude tab started with deck's tools at an address of its own (`/api/mcp/term/<tab>`), so every worker it starts with `start_agent` lands in its group and hangs under it in the Agents view and the dock. Start as many as you like, one per stream of work: **New**, give it a name, a folder and a brief. The old "Ask deck" assistant is the dock's second tab.
 
+## Claude needs you
+
+A manager asks you with `ask_user`: the question lands on its board as a decision, and a band across the top of deck shows it with the answers as buttons, while the taskbar flashes and a desktop notification goes out. Answer there, on the board, or on your phone if you connected a Telegram bot (**Settings → General**). Deck will not let a manager close or force-type into a busy worker until you have answered such a question; see `docs/postmortems/2026-12-09-manager-killed-workers.md` for why.
+
 ## Buttons
 
 Settings, General, Sidebar buttons: add your own, or one of the presets (AWS SSO, GCP login, Azure login). Tick **In a tab** for a command you want to watch, such as a login that prints a code or waits on the browser; the rest run hidden.
